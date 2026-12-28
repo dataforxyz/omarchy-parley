@@ -43,7 +43,7 @@ def credentials(config):
     return key
 
 
-def api_error(status, body):
+def api_error(status, body, *, phrase=False):
     """Classify locally. Never expose a provider's text, even in tracebacks."""
     if isinstance(body, dict) and isinstance(body.get("code"), int):
         status = body["code"]
@@ -54,18 +54,23 @@ def api_error(status, body):
             "invalid_api_key", "api_key_invalid", "unauthenticated", "api key not valid",
             "invalid api key", "incorrect api key", "authentication_error")):
         return EngineError("bad-key", fatal=True)
+    if "rate_limit" in message or (status == 429 and "per minute" in message):
+        return EngineError("rate-limited")
     if status == 402 or any(s in message for s in (
             "insufficient_quota", "quota_exceeded", "billing_hard_limit", "billing not enabled",
             "exceeded your current quota", "payment_required", "credit balance", "out of credits")):
         return EngineError("no-credit", fatal=True)
     if status == 429 or any(s in message for s in (
-            "rate_limit", "rate limit", "resource_exhausted", "too many requests", "too_many_requests")):
+            "rate limit", "resource_exhausted", "too many requests", "too_many_requests")):
         return EngineError("rate-limited")
     if "language" in message and any(s in message for s in ("invalid", "unsupported", "not supported")):
         return EngineError("unsupported-language", fatal=True)
     if status in (408, 409) or status >= 500 or any(s in message for s in (
             "server_error", "session_expired", "timeout", "aborted", "unavailable", "inactivity")):
         return EngineError("network")
+    # A single corrupt or too-short recording should not stop later phrases.
+    if phrase and status in (400, 413, 422) and "model_not_found" not in message:
+        return EngineError("engine-refused", "Request rejected")
     return EngineError("engine-refused", fatal=True)
 
 
@@ -170,10 +175,10 @@ async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024):
                     raw = await read_body(reader, fields, limit)
                 except (ValueError, EOFError, asyncio.LimitOverrunError):
                     if not 200 <= status < 300:
-                        raise api_error(status, b"") from None
+                        raise api_error(status, b"", phrase=True) from None
                     raise
                 if not 200 <= status < 300:
-                    raise api_error(status, raw)
+                    raise api_error(status, raw, phrase=True)
                 result = json.loads(raw)
                 if not isinstance(result, dict):
                     raise ValueError

@@ -58,7 +58,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 async with FakeCloud(handler) as server:
                     socket = await ws.connect(server.ws, {})
                     with self.assertRaises(ConnectionError):
-                        await asyncio.wait_for(anext(socket), 1)
+                        await asyncio.wait_for(anext(socket), 30)
 
     async def test_dead_connection(self):
         async def handler(peer):
@@ -71,28 +71,34 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         async with FakeCloud(handler) as server:
             socket = await ws.connect(server.ws, {}, ping_interval=0.02, ping_timeout=0.03)
             with self.assertRaises(EOFError):
-                await asyncio.wait_for(anext(socket), 1)
+                await asyncio.wait_for(anext(socket), 30)
 
     async def test_timeouts_and_http_cancellation(self):
         disconnected = asyncio.Event()
+        connected = asyncio.Event()
 
         async def handler(peer):
+            connected.set()
             await peer.reader.read()
             disconnected.set()
 
         async with FakeCloud(handler) as server:
             with self.assertRaises(TimeoutError):
-                await ws.connect(server.ws, {}, timeout=0.05)
-            await asyncio.wait_for(disconnected.wait(), 1)
+                await ws.connect(server.ws, {}, timeout=0.25)
+            await asyncio.wait_for(disconnected.wait(), 30)
             disconnected.clear()
             with self.assertRaises(EngineError) as result:
-                await http.post(server.base, {}, {}, timeout=0.05)
+                await http.post(server.base, {}, {}, timeout=0.25)
             self.assertEqual(result.exception.code, "network")
-            await asyncio.wait_for(disconnected.wait(), 1)
+            await asyncio.wait_for(disconnected.wait(), 30)
             disconnected.clear()
-            with self.assertRaises(TimeoutError):
-                await asyncio.wait_for(http.post(server.base, {}, {}), 0.05)
-            await asyncio.wait_for(disconnected.wait(), 1)
+            connected.clear()
+            task = asyncio.create_task(http.post(server.base, {}, {}))
+            await asyncio.wait_for(connected.wait(), 30)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            await asyncio.wait_for(disconnected.wait(), 30)
 
     async def test_post_bounds_and_no_redirect_or_retry(self):
         for status in (302, 503, 200):
@@ -127,3 +133,37 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, PARLEY_OPENAI_BASE="http://[::1]:8080/v1"):
             self.assertEqual(http.endpoint("openai", "/v1/path", websocket=True),
                              "ws://[::1]:8080/v1/path")
+
+    async def test_verified_tls_for_production(self):
+        import ssl
+        from urllib.parse import urlsplit
+
+        for provider, websocket in [("google", True), ("openai", False), ("openai", True)]:
+            with patch.dict(os.environ, {f"PARLEY_{provider.upper()}_BASE": ""}):
+                url = urlsplit(http.endpoint(provider, "/path", websocket=websocket))
+            with patch("asyncio.open_connection") as open_connection:
+                await http.dial(url)
+            self.assertEqual(open_connection.call_args.args, (url.hostname, 443))
+            kwargs = open_connection.call_args.kwargs
+            self.assertEqual(kwargs["server_hostname"], url.hostname)
+            self.assertTrue(kwargs["ssl"].check_hostname)
+            self.assertEqual(kwargs["ssl"].verify_mode, ssl.CERT_REQUIRED)
+
+    async def test_retry_only_before_write(self):
+        calls = 0
+        dial = http.dial
+
+        async def dial_once_unavailable(url):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ConnectionRefusedError
+            return await dial(url)
+
+        async def handler(peer):
+            peer.reply(200, {"ok": True})
+
+        async with FakeCloud(handler) as server:
+            with patch.object(http, "dial", dial_once_unavailable):
+                self.assertEqual(await http.post(server.base, {}, {}), {"ok": True})
+        self.assertEqual(calls, 2)

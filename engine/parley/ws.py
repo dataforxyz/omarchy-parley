@@ -235,6 +235,7 @@ async def stream(url, headers, setup, send, receive, *, drain=6.5, require_end=T
         tasks = [reader, sender]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         if reader in done:
+            sender.cancel()
             reader.result()
         else:
             if sender.result():  # No audio or all commits already completed.

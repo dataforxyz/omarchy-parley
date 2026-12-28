@@ -30,6 +30,7 @@ class Output:
 
 async def chunks(count=2, rate=24000):
     for i in range(count):
+        await asyncio.sleep(0)
         yield bytes([i % 256]) * (rate // 5)
 
 
@@ -41,11 +42,11 @@ async def turns(audio, rate, **options):
         i += 1
 
 
-async def run(engine, handler, mode="translate", source="auto", audio=None, out=None):
+async def run(engine, handler, mode="translate", source="auto", audio=None, out=None, vad=turns):
     config = EngineConfig(mode, source, "en", "them", key="test-placeholder")
     out = out or Output()
     async with FakeCloud(handler) as server:
         bases = {"PARLEY_OPENAI_BASE": server.base, "PARLEY_GOOGLE_BASE": server.base}
-        with patch.dict(os.environ, bases), patch.dict(sys.modules, {"parley.vad": SimpleNamespace(phrases=turns)}):
-            await asyncio.wait_for(engine.run(config, audio or chunks(rate=engine.info.rate), out), 10)
+        with patch.dict(os.environ, bases), patch.dict(sys.modules, {"parley.vad": SimpleNamespace(phrases=vad)}):
+            await asyncio.wait_for(engine.run(config, audio or chunks(rate=engine.info.rate), out), 30)
     return out

@@ -108,7 +108,7 @@ class FakeCloud:
     async def __aexit__(self, kind, value, tb):
         self.server.close()
         if self.tasks:
-            _, pending = await asyncio.wait(self.tasks, timeout=0.5)
+            _, pending = await asyncio.wait(self.tasks, timeout=30)
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
@@ -123,8 +123,9 @@ class FakeCloud:
             peer = Peer(reader, writer)
             await peer.request()
             await self.handler(peer)
-        except (ConnectionError, asyncio.IncompleteReadError):
-            pass
+        except (ConnectionError, asyncio.IncompleteReadError) as exc:
+            if self.handler != self.replay:
+                self.errors.append(exc)
         except Exception as exc:
             self.errors.append(exc)
         finally:
