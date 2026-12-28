@@ -1,0 +1,105 @@
+"""Turn independent source and target deltas into replaceable, then final, text."""
+import re
+import time
+from dataclasses import dataclass
+
+from .engines.base import EngineConfig
+
+_END = re.compile(r"""[.!?。？！؟]+["'”’»」』)]*""")
+_ABBR = re.compile(
+    r"(?i)\b(?:dr|mr|mrs|ms|sr|sra|srta|prof|st|etc|jr|vs|no|pág|ud|uds|[a-z])\.$"
+)
+_UNSPACED = re.compile(r"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+
+
+def _boundary(text):
+    for match in _END.finditer(text):
+        end = match.end()
+        if match.group() == ".":
+            # A token may stop at the decimal point, before the next digit.
+            if end < len(text) and text[end].isalnum():
+                continue
+            if end == len(text) and text[end - 2:end - 1].isdigit():
+                continue
+            if _ABBR.search(text[:end]):
+                continue
+        return end
+    return None
+
+
+def _needs_space(left, right, lang):
+    if lang.split("-")[0].lower() in {"ja", "zh", "th", "lo", "yue"}:
+        return False
+    return left.isalnum() and right.isalnum() and not _UNSPACED.search(left + right)
+
+
+@dataclass
+class _Stream:
+    lang: str
+    text: str = ""
+    seg: int = 0
+    start: float = 0
+    last: float = 0
+
+
+class Segments:
+    """One Output per track. Both counters are shared for the entire session."""
+
+    def __init__(self, config: EngineConfig, emit, ready, seg_ids, pair_ids):
+        self.track = config.track
+        self.emit = emit
+        self.ready = ready
+        self.seg_ids = seg_ids
+        self.pair_ids = pair_ids
+        self.streams = {"source": _Stream(config.source), "target": _Stream(config.target)}
+
+    def _finish(self, side, stream):
+        if stream.text.strip():
+            self.emit("segment", seg=stream.seg, track=self.track, side=side,
+                      text=stream.text.strip(), start=stream.start, end=stream.last,
+                      lang=stream.lang)
+        stream.text = ""
+
+    def flush(self, *, due_only=False):
+        now = time.time()
+        for side, stream in self.streams.items():
+            if not due_only or now - stream.last >= 2 or now - stream.start >= 20:
+                self._finish(side, stream)
+
+    def text(self, side: str, delta: str, lang: str | None = None):
+        if not delta:
+            return
+        self.flush(due_only=True)
+        now = time.time()
+        stream = self.streams[side]
+        if lang:
+            stream.lang = lang
+        if (stream.text and now - stream.last > 1
+                and _needs_space(stream.text[-1], delta[0], stream.lang)):
+            delta = " " + delta
+        while delta:
+            if not stream.text:
+                delta = delta.lstrip()
+                if not delta:
+                    return
+                stream.seg = next(self.seg_ids)
+                stream.start = now
+            stream.text += delta
+            stream.last = now
+            cut = _boundary(stream.text)
+            if cut is None:
+                self.emit("partial", seg=stream.seg, track=self.track, side=side,
+                          text=stream.text.rstrip())
+                return
+            stream.text, delta = stream.text[:cut], stream.text[cut:]
+            self._finish(side, stream)
+
+    def phrase(self, start: float, end: float, source: str | None = None,
+               target: str | None = None, lang: str | None = None):
+        texts = {"source": (source or "").strip(), "target": (target or "").strip()}
+        pair = {"pair": next(self.pair_ids)} if all(texts.values()) else {}
+        for side, text in texts.items():
+            if text:
+                language = lang if side == "source" and lang else self.streams[side].lang
+                self.emit("segment", seg=next(self.seg_ids), track=self.track,
+                          side=side, text=text, start=start, end=end, lang=language, **pair)
