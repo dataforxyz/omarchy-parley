@@ -221,7 +221,9 @@ async def stream(url, headers, setup, send, receive, *, drain=6.5, require_end=T
                 raise http.api_error(400, event["error"])
             if receive(event):
                 return
-        raise EngineError("network", "Stream ended early")
+        if require_end or not sender.done():
+            raise EngineError("network", "Stream ended early")
+        sender.result()
 
     tasks = []
     socket = None

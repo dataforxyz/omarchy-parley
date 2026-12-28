@@ -135,7 +135,38 @@ class FakeCloud:
         if peer.method == "POST":
             return await self._phrase(peer)
         peer.upgrade()
-        await self._openai(peer)
+        if peer.path.startswith("/ws/"):
+            await self._google(peer)
+        else:
+            await self._openai(peer)
+
+    async def _google(self, peer):
+        setup = (await peer.receive())["setup"]
+        translate = "outputAudioTranscription" in setup
+        peer.send({"setupComplete": {}}, binary=True)
+        elapsed = sent = 0
+        while event := await peer.receive():
+            data = event["realtimeInput"]
+            if data.get("audioStreamEnd"):
+                end = elapsed if elapsed < 27 else SECONDS
+                await asyncio.sleep(0.12)
+            else:
+                elapsed += len(base64.b64decode(data["audio"]["data"])) / 32000
+                end = max(sent, elapsed - 0.5)
+            source = words(SOURCE, sent, end)
+            target = words(TARGET, sent, end)
+            sent = end
+            content = {}
+            if source:
+                content["inputTranscription"] = {"text": source, "languageCode": "es"}
+            if translate and target:
+                content["outputTranscription"] = {"text": target, "languageCode": "en"}
+            if content:
+                peer.send({"serverContent": content}, binary=True)
+            if data.get("audioStreamEnd"):
+                peer.frame(8, b"\x03\xe8")
+                await peer.read_frame()
+                return
 
     async def _phrase(self, peer):
         if peer.path == "/v1/audio/transcriptions":

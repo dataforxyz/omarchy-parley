@@ -45,6 +45,8 @@ def credentials(config):
 
 def api_error(status, body):
     """Classify locally. Never expose a provider's text, even in tracebacks."""
+    if isinstance(body, dict) and isinstance(body.get("code"), int):
+        status = body["code"]
     if isinstance(body, bytes):
         body = body.decode(errors="replace")
     message = str(body).lower()
@@ -57,12 +59,12 @@ def api_error(status, body):
             "exceeded your current quota", "payment_required", "credit balance", "out of credits")):
         return EngineError("no-credit", fatal=True)
     if status == 429 or any(s in message for s in (
-            "rate_limit", "rate limit", "resource_exhausted", "too many requests")):
+            "rate_limit", "rate limit", "resource_exhausted", "too many requests", "too_many_requests")):
         return EngineError("rate-limited")
     if "language" in message and any(s in message for s in ("invalid", "unsupported", "not supported")):
         return EngineError("unsupported-language", fatal=True)
     if status in (408, 409) or status >= 500 or any(s in message for s in (
-            "server_error", "session_expired", "timeout", "aborted", "unavailable")):
+            "server_error", "session_expired", "timeout", "aborted", "unavailable", "inactivity")):
         return EngineError("network")
     return EngineError("engine-refused", fatal=True)
 
