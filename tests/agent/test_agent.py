@@ -15,6 +15,7 @@ from unittest.mock import patch
 from parley import paths
 
 RUN = [sys.executable, str(Path(__file__).with_name("runner.py"))]
+HANG = 30  # only reached when something is stuck, so a busy machine still passes
 SID = "2026-01-18_101010"
 OLD = "2025-02-10_152000"
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -83,7 +84,7 @@ class AgentTests(unittest.TestCase):
         return path
 
     def cli(self, *args, code=0, stdin=None):
-        p = subprocess.run([*RUN, *args], input=stdin, text=True, capture_output=True, timeout=5)
+        p = subprocess.run([*RUN, *args], input=stdin, text=True, capture_output=True, timeout=HANG)
         self.assertEqual(p.returncode, code, p)
         if code == 0:
             self.assertEqual(p.stderr, "")
@@ -94,20 +95,20 @@ class AgentTests(unittest.TestCase):
         def cleanup():
             if p.poll() is None:
                 p.kill()
-            p.wait(timeout=3)
+            p.wait(timeout=HANG)
             p.stdout.close()
             p.stderr.close()
         self.addCleanup(cleanup)
         return p
 
     def line(self, proc):
-        self.assertTrue(select.select([proc.stdout], [], [], 4)[0], "no flushed output")
+        self.assertTrue(select.select([proc.stdout], [], [], HANG)[0], "no flushed output")
         line = proc.stdout.readline()
         self.assertTrue(line, "unexpected EOF")
         return line.decode().strip()
 
     def finished(self, p):
-        self.assertEqual(p.wait(timeout=4), 0)
+        self.assertEqual(p.wait(timeout=HANG), 0)
         self.assertEqual(p.stderr.read(), b"")
 
     def test_no_sessions(self):
@@ -204,7 +205,7 @@ class AgentTests(unittest.TestCase):
         self.save(words(1, "previous"), sid=OLD)
         server = self.control(live=False)
         proc = self.follow("--json")
-        self.assertTrue(server.requested.wait(3))
+        self.assertTrue(server.requested.wait(HANG))
         self.save(words(1, "first"))
         server.status = {"ok": True, "id": SID}
         first = json.loads(self.line(proc))
@@ -236,7 +237,7 @@ class AgentTests(unittest.TestCase):
         for interrupt in [True, False]:
             server.requested.clear()
             proc = self.follow()
-            self.assertTrue(server.requested.wait(3))
+            self.assertTrue(server.requested.wait(HANG))
             if interrupt:
                 proc.send_signal(signal.SIGINT)
             else:

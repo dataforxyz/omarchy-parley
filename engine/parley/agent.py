@@ -32,7 +32,9 @@ def _clean(text):
     # Flatten line breaks, strip terminal escapes, bidi overrides and lone surrogates.
     text = re.sub(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]", "", text)
     return "".join(c for c in " ".join(text.split())
-                   if unicodedata.category(c) not in ("Cc", "Cf", "Cs")).strip()
+                   # Persian and Indic spelling needs the zero-width joiners.
+                   if c in "\u200c\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs")
+                   ).strip("\u200c\u200d ")
 
 
 def _json(value):
