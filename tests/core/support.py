@@ -27,6 +27,7 @@ class PrivateHome:
             "PULSE_SERVER": f"unix:{temp.name}/pulse/native",
             "PATH": str(self.bin) + os.pathsep + os.defpath,
             "LANG": "C.UTF-8",
+            "GIO_USE_VFS": "local",
         }
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.script("secret-tool", "exit 1")
