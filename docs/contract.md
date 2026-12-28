@@ -51,7 +51,7 @@ One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix s
 
 `seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s.
 
-Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `internal`.
+Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `overloaded` (never fatal: the engine is skipping audio to keep up), `internal`.
 
 ## Engine process stdin
 
@@ -92,7 +92,7 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 | `engines` | every engine's info, languages, key status, cost | core |
 | `key status/set/clear PROVIDER` | keyring, `service=parley account=<provider>`; `set` reads stdin only | core |
 | `sessions [list/show ID/search TEXT/delete ID…]` | | core |
-| `setup local [--status]` | local engine download, asks first unless `--yes` | engines |
+| `setup local [--status / --remove]` | local engine download or removal, asks first unless `--yes` | local |
 | `tail [--seconds N / --lines N]` | latest transcript, including current partials when live | agent |
 | `follow [--session ID]` | prints segments as they arrive, waits for the next session if none | agent |
 | `insight TEXT [--from NAME]` | posts to the live session | agent |
@@ -112,9 +112,15 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 - `parley settings get/set --json`: the whole settings object, or the value for `get KEY`.
 - `parley sessions list/search --json`: a list of `{id, t, live, engine, mode, source, target, mic, preview, seconds, cost}`. `show --json`: a list of events.
 
+- `parley setup local --status --json`: `{"ready":bool,"bytes":<total download>,"runtime":<path>,"models":<path>}`.
+- `parley setup local --yes --json`: lines of `{"type":"progress","downloaded":N,"bytes":N,"file":…}`, then `{"type":"done","ready":true}` or `{"type":"error","detail":…}`. SIGTERM cancels it, and running it again resumes or restarts safely. `--remove --yes --json` ends with `{"type":"done","ready":false}` or an error.
+
 ## Engines
 
 `engine/parley/engines/base.py` is the interface. One file per engine in that folder, found automatically. The core owns capture, silence, reconnecting, segmenting, cost and saving. An engine owns one connection: `run()` is one connection from connect to drained close, and is called again after a pause, a drop or a configure.
+
+- `out.warning(code, detail)` reports a non-fatal problem as an `error` event with `fatal: false`, without reconnecting. The core passes on each code at most once every 30 s.
+- An engine may define `async def aclose()`. The core awaits it once, for at most 3 s, after all its `run()` calls have ended: at session exit and when switching to another engine. A later `run()` must still work. Engines must also clean up by themselves if the process is killed.
 
 - `vad.py` (core) offers `async def phrases(audio, rate, max_seconds=7.0, min_silence=0.45) -> AsyncIterator[Phrase]` with `Phrase(pcm: bytes, start: float, end: float)`, no third-party packages.
 - `ws.py` (cloud) offers a small asyncio WebSocket client: TLS verified, `connect(url, headers) `, `send(str)`, async iteration over text messages, `close()`, `HandshakeError(status, body)`. `http.py` (cloud) offers `async def post(...)` with timeout and size limits.

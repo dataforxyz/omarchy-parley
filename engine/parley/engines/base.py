@@ -46,8 +46,13 @@ class Output(Protocol):
                target: str | None = None, lang: str | None = None) -> None:
         """A finished phrase. Source and target given together are saved as a matching pair."""
 
+    def warning(self, code: str, detail: str = "") -> None:
+        """A problem worth showing that does not stop this connection, such as "overloaded"."""
+
 
 class Engine(Protocol):
+    """May also define `async def aclose(self)` to release a loaded model. See docs/contract.md."""
+
     info: EngineInfo
 
     def available(self) -> str | None:
