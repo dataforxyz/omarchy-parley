@@ -101,6 +101,17 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 
 `cli.py` dispatches; agent commands live in `agent.py`, which exposes `add_commands(subparsers)`. Same for `localsetup.py`.
 
+## Shapes shared between modules
+
+- Subcommands register with `set_defaults(func=fn)`, where `fn(args) -> int` is the exit code.
+- `settings.load() -> dict`; `sessions.events(id)` iterates events; `sessions.list_sessions()` is newest first; `sessions.request(command) -> dict` talks to the control socket and returns `{"ok":false,"code":"not-running"}` when nothing is live.
+- `seg` and `pair` are increasing integers. `start` and `end` are Unix seconds, in events and in `Phrase`; engines pass a phrase's times through unchanged.
+- `status`: settings in use are under `settings`, `path` is the session directory (null before the first words), `partials` is a list of `partial` events.
+- `parley engines --json`: a list of objects with every `EngineInfo` field under its Python name, plus `available` (null or an error code) and `key` (`set`, `missing`, `unavailable`, or null when no key is needed).
+- `parley key … --json`: `{"provider":…,"key":…}`, never the key itself.
+- `parley settings get/set --json`: the whole settings object, or the value for `get KEY`.
+- `parley sessions list/search --json`: a list of `{id, t, live, engine, mode, source, target, mic, preview, seconds, cost}`. `show --json`: a list of events.
+
 ## Engines
 
 `engine/parley/engines/base.py` is the interface. One file per engine in that folder, found automatically. The core owns capture, silence, reconnecting, segmenting, cost and saving. An engine owns one connection: `run()` is one connection from connect to drained close, and is called again after a pause, a drop or a configure.
