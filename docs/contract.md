@@ -55,7 +55,7 @@ Error `code` values (the UI translates these; `detail` is only extra): `no-key`,
 
 ## Engine process stdin
 
-`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts the streams inside the same session), `{"cmd":"insight","text":…,"from":…}`.
+`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts only the streams it affects, inside the same session: changing `mic` alone leaves the `them` track running). `configure` also takes `"insights":bool`, which applies at once and restarts nothing. `configure` affects the live session only; the caller saves the setting separately, `{"cmd":"insight","text":…,"from":…}`.
 
 The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, settings in use, `usage`, and current `partials`.
 
