@@ -1,0 +1,111 @@
+import itertools
+import time
+import unittest
+import wave
+from unittest.mock import patch
+
+from parley import paths, vad
+from parley.engines.base import EngineConfig
+from parley.segments import Segments
+
+
+class Segmentation(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        ids = itertools.count(1)
+        pairs = itertools.count(1)
+
+        def output(track):
+            return Segments(EngineConfig("translate", "auto", "en", track),
+                            lambda kind, **fields: self.events.append(dict(type=kind, **fields)),
+                            lambda: None, ids, pairs)
+        self.them = output("them")
+        self.me = output("me")
+
+    def finals(self):
+        return [e["text"] for e in self.events if e["type"] == "segment"]
+
+    def test_independent_clocks_and_join(self):
+        with patch("parley.segments.time.time") as clock:
+            clock.return_value = 100
+            self.them.text("source", "Buenas", "es")
+            clock.return_value = 101
+            self.them.text("target", "Good")
+            clock.return_value = 101.5
+            self.them.text("source", "tardes.")
+            self.them.text("target", "bye")
+            self.assertEqual(self.finals(), ["Buenas tardes."])
+            self.assertEqual(self.events[0]["seg"], self.events[2]["seg"])
+            self.assertEqual(self.events[-1]["text"], "Goodbye")
+            clock.return_value = 104
+            self.them.flush(due_only=True)
+            self.assertEqual(self.finals()[-1], "Goodbye")
+
+    def test_pauses_without_spaces_and_punctuation(self):
+        for first, last in (("สวัส", "ดี!"), ("您", "好。"), ("今日", "は？")):
+            with patch("parley.segments.time.time") as clock:
+                clock.return_value = 100
+                self.them.text("source", first)
+                clock.return_value = 101.4
+                self.them.text("source", last)
+            self.assertEqual(self.finals()[-1], first + last)
+        self.them.text("source", "你好！再见。مرحبا؟")
+        self.assertEqual(self.finals()[-3:], ["你好！", "再见。", "مرحبا؟"])
+
+    def test_abbreviations_and_split_decimal(self):
+        for part in ("Dr", ".", " López spent 3.", "5 minutes in the U.S. office. Next", "!"):
+            self.them.text("source", part)
+        self.assertEqual(self.finals(), ["Dr. López spent 3.5 minutes in the U.S. office.", "Next!"])
+
+    def test_long_stream_and_pairs(self):
+        with patch("parley.segments.time.time") as clock:
+            for i in range(22):
+                clock.return_value = 100 + i
+                self.them.text("source", "a")
+        self.assertEqual(self.finals(), ["a" * 20])
+        self.them.flush()
+        self.me.phrase(130, 132, "hola", "hello", "es")
+        self.assertEqual(self.events[-2]["lang"], "es")
+        self.assertEqual(self.events[-1]["lang"], "en")
+        self.assertEqual(self.events[-2]["pair"], self.events[-1]["pair"])
+        self.me.phrase(133, 134, source="ok")
+        self.assertNotIn("pair", self.events[-1])
+        self.assertEqual([e["seg"] for e in self.events if e["type"] == "segment"],
+                         [1, 2, 3, 4, 5])
+
+
+class VoiceDetection(unittest.IsolatedAsyncioTestCase):
+    async def test_phone_call(self):
+        path = paths.plugin_root() / "tests/fixtures/es-phone-call.wav"
+        with wave.open(str(path)) as wav:
+            rate = wav.getframerate()
+
+            async def audio():
+                while chunk := wav.readframes(rate // 10):
+                    yield chunk
+
+            before = time.time()
+            phrases = [p async for p in vad.phrases(audio(), rate)]
+        self.assertGreaterEqual(len(phrases), 7)
+        self.assertLessEqual(len(phrases), 12)
+        self.assertGreater(sum(len(p.pcm) for p in phrases) / (2 * rate), 24)
+        self.assertAlmostEqual(phrases[0].start, before, delta=.2)
+        self.assertAlmostEqual(phrases[-1].end - phrases[0].start, 27.9, delta=.3)
+        for p in phrases:
+            self.assertAlmostEqual(p.end - p.start, len(p.pcm) / (2 * rate), delta=.001)
+            self.assertLessEqual(len(p.pcm), 7 * 2 * rate)
+
+    async def test_clicks_limit_and_drain(self):
+        silence = bytes(3200)
+        tone = b"\x01\x10" * 1600
+
+        async def audio():
+            yield tone[:640] + silence[640:]
+            for _ in range(10):
+                yield silence
+            for _ in range(25):
+                yield tone
+
+        phrases = [p async for p in vad.phrases(audio(), 16000, max_seconds=1)]
+        self.assertEqual(len(phrases), 3)
+        self.assertEqual(b"".join(p.pcm for p in phrases).lstrip(b"\0"), tone * 25)

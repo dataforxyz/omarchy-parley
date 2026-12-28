@@ -1,0 +1,103 @@
+import asyncio
+import json
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from parley.audio import Feed, capture, chunks
+from parley.vad import rms
+from private_audio import PrivateAudio, terminate
+
+
+class Buffer(unittest.IsolatedAsyncioTestCase):
+    async def test_gate_and_preroll(self):
+        quiet = bytes(3200)
+        sound = b"\x01\x10" * 1600
+        states = []
+        feed = Feed(states.append)
+        feed.receive(sound)
+        stream = chunks(feed.queue, lambda: None)
+        self.assertEqual(await anext(stream), sound)
+        for _ in range(300):
+            feed.receive(quiet)
+            self.assertEqual(await anext(stream), quiet)
+        for _ in range(899):
+            feed.receive(quiet)
+        self.assertTrue(feed.queue.empty())
+        self.assertFalse(states)
+        feed.receive(quiet)
+        self.assertEqual(states, ["paused"])
+        self.assertIsNone(feed.queue)
+        self.assertEqual([block async for block in stream], [])
+        feed.receive(sound)
+        stream = chunks(feed.queue, lambda: None)
+        feed.end()
+        self.assertEqual([block async for block in stream], [quiet] * 10 + [sound])
+
+    async def test_skip_backlog_and_stale(self):
+        feed = Feed(self.fail)
+        with patch("parley.audio.time.monotonic", return_value=1):
+            for _ in range(50):
+                feed.receive(bytes(3200))
+        self.assertEqual(feed.queue.qsize(), 30)
+        feed.receive(b"\xff\x03")
+        stream = chunks(feed.queue, lambda: None)
+        feed.end()
+        self.assertEqual([block async for block in stream], [b"\xff\x03"])
+
+
+class Devices(PrivateAudio, unittest.IsolatedAsyncioTestCase):
+    async def test_device_switch_and_server_restart(self):
+        self.pactl("load-module", "module-null-sink", "sink_name=b")
+        self.pactl("load-module", "module-remap-source", "master=b.monitor", "source_name=mic_b")
+        self.wait_for(lambda: "mic_b" in self.pactl("list", "short", "sources"))
+        self.pactl("set-default-sink", "a")
+        them, me = asyncio.Queue(), asyncio.Queue()
+        tasks = [asyncio.create_task(capture(track, 16000, None, queue.put_nowait))
+                 for track, queue in (("them", them), ("me", me))]
+
+        async def expect(queue, predicate):
+            async with asyncio.timeout(30):
+                while not predicate(await queue.get()):
+                    pass
+
+        async def routed(sink):
+            sources = json.loads(self.pactl("-f", "json", "list", "sources"))
+            names = {s["index"]: s["name"] for s in sources}
+            async with asyncio.timeout(30):
+                while True:
+                    streams = json.loads(self.pactl("-f", "json", "list", "source-outputs"))
+                    targets = [names.get(s["source"]) for s in streams
+                               if s["properties"].get("application.name") == "Parley"]
+                    if set(targets) == {sink + ".monitor", "mic_" + sink}:
+                        return
+                    await asyncio.sleep(.25)
+
+        try:
+            for queue in (them, me):
+                await expect(queue, lambda block: block and rms(block) < 32)
+            await routed("a")
+            self.pactl("set-default-sink", "b")
+            self.pactl("set-default-source", "mic_b")
+            await routed("b")
+            player = subprocess.Popen(["paplay", "--device=b", "--raw", "--format=s16le",
+                                       "--channels=1", "--rate=16000"], stdin=subprocess.PIPE)
+            self.addCleanup(player.stdin.close)
+            self.addCleanup(terminate, player)
+            tone = (b"\0\x20" * 8 + b"\0\xe0" * 8) * 4000
+            playback = asyncio.create_task(asyncio.to_thread(player.communicate, tone))
+            for queue in (them, me):
+                await expect(queue, lambda block: block and rms(block) > 300)
+            terminate(player)
+            await playback
+            for daemon in reversed(self.daemons):
+                terminate(daemon)
+            for queue in (them, me):
+                await expect(queue, lambda block: block is None)
+            await asyncio.to_thread(self.server)
+            for queue in (them, me):
+                await expect(queue, lambda block: block and len(block) == 3200)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

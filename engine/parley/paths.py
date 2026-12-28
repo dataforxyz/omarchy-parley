@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(-[0-9]+)?")
+EVENTS = "events.jsonl"
+TRANSCRIPT = "transcript.txt"
 PLUGIN_ID = "dataforxyz.parley"
 
 
@@ -14,7 +16,11 @@ def _base(variable: str, default: str) -> Path:
 
 def private_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.chmod(0o700)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
     return path
 
 
