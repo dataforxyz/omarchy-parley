@@ -1,0 +1,36 @@
+#!/bin/bash
+# Opens the live caption window, or brings it back if it's already open.
+# The OpenAI key is in the login keyring (service live-translate).
+# Word-by-word streaming version (about $2/hour): ./start --realtime
+# To caption without OpenAI: ./start --engine local
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+
+if [[ $1 == --run ]]; then
+  shift
+  export OPENAI_API_KEY="${OPENAI_API_KEY:-$(secret-tool lookup service live-translate)}"
+  script=live.py
+  [[ $1 == --realtime ]] && { script=realtime.py; shift; }
+  .venv/bin/python "$script" "$@" && exit 0
+  # Only a failure keeps the window open, so the error can be read.
+  read -rp "Live translate stopped with an error. Press Enter to close."
+  exit 1
+fi
+
+class=live-translate
+[[ $1 == --realtime ]] && class=live-translate-realtime
+window() { hyprctl clients -j | jq -r --arg c "$class" 'first(.[] | select(.class == $c) | .address) // empty'; }
+send() { hyprctl dispatch "$1" >/dev/null; }
+
+addr=$(window)
+if [[ -z $addr ]]; then
+  systemd-run --user --quiet --collect foot --app-id="$class" --title="Live translate" \
+    --font="monospace:size=15" "$PWD/start" --run "$@"
+  for _ in {1..40}; do sleep 0.1; addr=$(window); [[ -n $addr ]] && break; done
+  [[ -z $addr ]] && { notify-send "Live translate" "The window didn't open"; exit 1; }
+  w="window = \"address:$addr\""
+  send "hl.dsp.window.float({ $w, action = \"on\" })"
+  send "hl.dsp.window.resize({ $w, x = 560, y = 330 })"
+  send "hl.dsp.window.move({ $w, x = 580, y = 425 })"
+  send "hl.dsp.window.pin({ $w })"
+fi
+send "hl.dsp.window.alter_zorder({ window = \"address:$addr\", mode = \"top\" })"
