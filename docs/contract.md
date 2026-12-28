@@ -1,0 +1,127 @@
+# Parley internals contract
+
+How the pieces meet. Change this file in the same commit as any change to an interface.
+
+## Shape
+
+```
+omarchy-shell ── Service.qml ──spawns──> bin/parley engine ──> parec (one per track)
+                 │  Window.qml             │ stdin: commands     └─> chosen engine (network or local)
+                 │  BarWidget.qml          │ stdout: events
+                 │                         └─ sessions/<id>/events.jsonl + control socket
+agents, terminal ───── bin/parley tail | follow | insight | sessions ...
+```
+
+- One engine process per session. Idle means no process exists.
+- The engine stops, drains and exits on: stdin EOF, `stop`, SIGTERM, SIGINT, SIGHUP. So a dead shell can never leave it recording.
+- Closing the window stops listening. The bar widget and window share the one Service.
+- Python 3.12+ standard library only for the core and all cloud engines. No venv, no pacman packages beyond stock Omarchy (`python3`, `parec`, `pactl`, `secret-tool`). Only the local engine may have an optional, user-approved setup step.
+- Must run on x86_64 and aarch64.
+
+## Files on disk
+
+| Path | Content |
+|---|---|
+| `$XDG_CONFIG_HOME/parley/settings.json` | settings, written only by `parley settings set` |
+| `$XDG_DATA_HOME/parley/sessions/<id>/events.jsonl` | durable events, append-only |
+| `$XDG_DATA_HOME/parley/sessions/<id>/transcript.txt` | readable text, append-only |
+| `$XDG_DATA_HOME/parley/sessions/<id>/audio-<track>.wav` | only if saving audio is on (milestone 6) |
+| `$XDG_DATA_HOME/parley/models/`, `.../runtime/` | local engine only |
+| `$XDG_RUNTIME_DIR/parley/engine.lock`, `control.sock` | single instance lock, control socket |
+
+Directories 0700, files 0600. `<id>` is `YYYY-MM-DD_HHMMSS` local time, with `-2` etc. on collision. Any id from outside must match `^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(-[0-9]+)?$` before touching a path. A session folder is created only when the first words arrive, so an empty one never exists. `engine/parley/paths.py` is the only place that builds paths.
+
+## Events
+
+One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix seconds, float). Readers ignore unknown types and fields. All text is untrusted.
+
+`track` is `them` (computer audio) or `me` (microphone). `side` is `source` or `target`. **The two sides are independent streams**: do not pair them by order. `pair` is present only when an engine really knows that two segments match.
+
+| type | where | fields |
+|---|---|---|
+| `session.started` | both | `id`, `engine`, `mode`, `source`, `target`, `mic`, `path` (stdout only) |
+| `config` | both | same fields, after a live change |
+| `state` | stdout | `state`: `starting`, `listening`, `paused` (long silence, nothing is being sent), `reconnecting`, `stopping` ; optional `code`, `detail` |
+| `partial` | stdout | `seg`, `track`, `side`, `text`: the whole text so far for this segment, replacing the previous one |
+| `segment` | both | `seg`, `track`, `side`, `text`, `start`, `end`, optional `pair`, `lang`: final text, replaces the partial with the same `seg` |
+| `insight` | both | `id`, `text`, `from` |
+| `usage` | stdout, about every 5 s | `seconds` (audio sent), `cost` (USD estimate or null) |
+| `error` | both | `code`, `detail` (short, key-free), `fatal` |
+| `session.ended` | both | `reason`: `stopped`, `error`, `shell-closed`; `saved` (bool), `seconds`, `cost` |
+
+`seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s.
+
+Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `internal`.
+
+## Engine process stdin
+
+`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts the streams inside the same session), `{"cmd":"insight","text":…,"from":…}`.
+
+The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, settings in use, `usage`, and current `partials`.
+
+## Settings
+
+| key | default | values |
+|---|---|---|
+| `engine` | `openai-live` | an engine id |
+| `mode` | `translate` | `transcribe`, `translate` |
+| `source` | `auto` | `auto` or BCP-47 code |
+| `target` | `en` | BCP-47 code |
+| `mic` | `false` | bool |
+| `insights` | `false` | bool; while false the engine refuses `insight` with code `insights-off` |
+| `textSize` | `16` | 10 to 40 |
+| `split` | `0.5` | 0.15 to 0.85, share given to the original |
+| `showSource`, `showTarget` | `true` | bool, never both false |
+| `layout` | `auto` | `auto`, `rows`, `columns` |
+| `saveAudio` | `false` | bool |
+| `setupDone` | `false` | bool |
+
+Unknown keys are kept on write, invalid values fall back to the default on read. Writes are atomic.
+
+## CLI: `bin/parley`
+
+Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothing live/found.
+
+| Command | Does | Owner |
+|---|---|---|
+| `engine` | the engine process | core |
+| `listen [--engine --mode --source --target --mic --device]` | same, in a terminal, without the shell | core |
+| `stop`, `status` | through the control socket | core |
+| `open`, `start` | `omarchy-shell shell summon dataforxyz.parley '{"action":"open"/"start"}'` | core |
+| `settings [get [KEY] / set KEY=VALUE…]` | | core |
+| `engines` | every engine's info, languages, key status, cost | core |
+| `key status/set/clear PROVIDER` | keyring, `service=parley account=<provider>`; `set` reads stdin only | core |
+| `sessions [list/show ID/search TEXT/delete ID…]` | | core |
+| `setup local [--status]` | local engine download, asks first unless `--yes` | engines |
+| `tail [--seconds N / --lines N]` | latest transcript, including current partials when live | agent |
+| `follow [--session ID]` | prints segments as they arrive, waits for the next session if none | agent |
+| `insight TEXT [--from NAME]` | posts to the live session | agent |
+| `prompt [--proactive]` | prints the ready-to-paste agent prompt | agent |
+| `mcp` | stdio MCP server | agent |
+
+`cli.py` dispatches; agent commands live in `agent.py`, which exposes `add_commands(subparsers)`. Same for `localsetup.py`.
+
+## Engines
+
+`engine/parley/engines/base.py` is the interface. One file per engine in that folder, found automatically. The core owns capture, silence, reconnecting, segmenting, cost and saving. An engine owns one connection: `run()` is one connection from connect to drained close, and is called again after a pause, a drop or a configure.
+
+- `vad.py` (core) offers `async def phrases(audio, rate, max_seconds=7.0, min_silence=0.45) -> AsyncIterator[Phrase]` with `Phrase(pcm: bytes, start: float, end: float)`, no third-party packages.
+- `ws.py` (cloud) offers a small asyncio WebSocket client: TLS verified, `connect(url, headers) `, `send(str)`, async iteration over text messages, `close()`, `HandshakeError(status, body)`. `http.py` (cloud) offers `async def post(...)` with timeout and size limits.
+- Test servers: `PARLEY_OPENAI_BASE` and `PARLEY_GOOGLE_BASE` override the API base, and are accepted only when the host is loopback.
+
+## Shell plugin
+
+`Service.qml` (kind `service`) owns the engine Process and all live state. `Window.qml` (kind `panel`) is a `FloatingWindow`. `BarWidget.qml` (kind `bar-widget`). `keepLoaded: true`. `open(payloadJson)` accepts `{"action":"open"|"start"}`; opening an open window focuses it, and never starts a second capture. Text goes to child processes as separate arguments or stdin, never through a shell string. Keys go only through stdin.
+
+## Ownership while building in parallel
+
+| Worker | Files |
+|---|---|
+| core | `bin/parley`, `engine/parley/{cli,core,audio,segments,sessions,settings,keys,vad,paths}.py`, `tests/core/` |
+| cloud | `engine/parley/{ws,http}.py`, `engine/parley/engines/{openai_live,openai_phrases,google_live}.py`, `tests/cloud/` |
+| local | `engine/parley/engines/local.py`, `engine/parley/localsetup.py`, `tests/local/`, `docs/local.md` |
+| window | `manifest.json`, `*.qml`, `ui/`, `i18n/`, `tests/ui/` |
+| agent | `engine/parley/agent.py`, `docs/agents.md`, `tests/agent/` |
+| manager | this file, `engines/base.py`, `README.md`, `INTENT.md`, `tests/run`, `tests/e2e/`, everything else |
+
+Tests use `unittest`, need no key, network or real audio device, and each folder finishes in under a minute. Audio tests run in a private PipeWire instance with its own `XDG_RUNTIME_DIR`, never the machine's own.

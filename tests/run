@@ -1,0 +1,16 @@
+#!/bin/bash
+# Runs every test folder at the same time. Usage: tests/run [folder...]
+cd "$(dirname "$0")/.." || exit 1
+folders=("$@"); (( $# )) || for d in tests/*/; do [[ -n $(find "$d" -maxdepth 1 -name 'test_*.py' -print -quit) ]] && folders+=("$(basename "$d")"); done
+out=$(mktemp -d) || exit 1
+trap 'rm -r "$out"' EXIT
+for f in "${folders[@]}"; do
+  ( PYTHONPATH=engine timeout 180 python3 -m unittest discover -s "tests/$f" -t "tests/$f" >"$out/$f" 2>&1; echo $? >"$out/$f.code" ) &
+done
+wait
+status=0
+for f in "${folders[@]}"; do
+  code=$(<"$out/$f.code")
+  if [[ $code == 0 ]]; then echo "ok   $f: $(grep -E '^Ran ' "$out/$f")"; else echo "FAIL $f"; cat "$out/$f"; status=1; fi
+done
+exit $status
