@@ -1,0 +1,111 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from parley import keys, paths, sessions, settings
+from support import PrivateHome
+
+
+class Settings(PrivateHome, unittest.TestCase):
+    def test_atomic_and_validated(self):
+        path = paths.settings_file()
+        self.assertEqual(settings.load(), settings.DEFAULTS)
+        self.assertFalse(path.exists())
+        settings.update({"target": "es-MX"})
+        before = path.stat().st_ino
+        settings.update({"showTarget": False})
+        self.assertNotEqual(before, path.stat().st_ino)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(settings.load()["target"], "es-MX")
+        for changes in ({"showSource": False}, {"target": "auto"}, {"mode": "oops"},
+                        {"mic": 1}, {"textSize": 9}, {"split": 0.86}):
+            with self.assertRaises(ValueError):
+                settings.update(changes)
+
+    def test_repair_and_keep_unknown(self):
+        path = paths.settings_file()
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"extra": ["hello"], "showTarget": False,
+                                    "showSource": False, "textSize": "30", "target": []}))
+        settings.update({"mic": True})
+        self.assertEqual(settings.load(), settings.DEFAULTS | {"extra": ["hello"], "mic": True})
+        path.write_text("{")
+        self.assertEqual(settings.load(), settings.DEFAULTS)
+
+
+class Journals(PrivateHome, unittest.TestCase):
+    def create(self, timestamp=123):
+        journal = sessions.Journal()
+        journal.record({"type": "session.started", "t": timestamp, "id": journal.id})
+        journal.record({"type": "segment", "track": "me", "side": "source",
+                        "lang": "de", "text": "Straße? [a-z] \033\r\x9b", "t": timestamp})
+        journal.record({"type": "segment", "track": "them", "side": "target",
+                        "lang": "en", "text": "Street?", "t": timestamp})
+        return journal
+
+    def test_private_search_crash_and_delete(self):
+        journal = self.create()
+        with self.assertRaises(BlockingIOError):
+            sessions.delete(journal.id)
+        journal.close()
+        for path in (journal.path, paths.sessions_dir(), paths.data_dir()):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+        for path in journal.path.iterdir():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        transcript = (journal.path / paths.TRANSCRIPT).read_text()
+        self.assertIn("Me · Original (de)", transcript)
+        self.assertIn("Them · Translation (en)", transcript)
+        self.assertNotRegex(transcript, r"[\r\033\x9b]")
+        with (journal.path / paths.EVENTS).open("ab") as out:
+            out.write(b'{"text":"\xc3')
+        self.assertEqual(len(list(sessions.events(journal.id))), 3)
+        for query in ("STRASSE", "[A-z]", "street?"):
+            self.assertEqual(sessions.list_sessions(query)[0]["id"], journal.id)
+        self.assertEqual(sessions.list_sessions(".*"), [])
+        sessions.delete(journal.id)
+        self.assertFalse(journal.path.exists())
+
+    def test_empty_and_id_collision(self):
+        empty = sessions.Journal()
+        empty.record({"type": "session.started"})
+        empty.record({"type": "session.ended"})
+        empty.close()
+        self.assertFalse(paths.sessions_dir().exists())
+        with patch("parley.sessions.time.strftime", return_value="2020-05-13_191919"):
+            first = self.create()
+            first.close()
+            second = self.create(234)
+            second.close()
+        self.assertEqual(second.id, first.id + "-2")
+        self.assertEqual(sessions.list_sessions()[0]["id"], second.id)
+
+    def test_no_symlink_traversal(self):
+        journal = self.create()
+        journal.close()
+        folder = journal.path
+        real = folder.rename(self.root / "real")
+        folder.symlink_to(real)
+        with self.assertRaises(OSError):
+            sessions.delete(journal.id)
+        self.assertEqual(list(sessions.events(journal.id)), [])
+        folder.unlink()
+        folder.mkdir()
+        (folder / paths.EVENTS).symlink_to(real / paths.EVENTS)
+        self.assertEqual(list(sessions.events(journal.id)), [])
+        (folder / "inside").symlink_to(real)
+        sessions.delete(journal.id)
+        self.assertTrue((real / paths.EVENTS).is_file())
+        for invalid in (journal.id + "\n", "invalid", "../", "/tmp", journal.id + "/.."):
+            with self.assertRaises(ValueError):
+                sessions.delete(invalid)
+
+
+class Keys(PrivateHome, unittest.IsolatedAsyncioTestCase):
+    async def test_missing_locked_and_timeout(self):
+        self.assertEqual(await keys.lookup("example"), ("missing", None))
+        self.script("secret-tool", "echo locked >&2; exit 1")
+        self.assertEqual(await keys.lookup("example"), ("unavailable", None))
+        self.script("secret-tool", "exec sleep 30")
+        with patch.object(keys, "_TIMEOUT", 0.1):
+            self.assertEqual(await keys.lookup("example"), ("unavailable", None))
