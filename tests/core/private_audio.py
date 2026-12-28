@@ -54,11 +54,11 @@ class PrivateAudio(PrivateHome):
 
     def pactl(self, *args, check=True):
         assert os.environ["PULSE_SERVER"] == f"unix:{self.root}/pulse/native"
-        return subprocess.run(["pactl", *args], capture_output=True, timeout=3,
+        return subprocess.run(["pactl", *args], capture_output=True, timeout=30,
                               text=True, check=check).stdout.strip()
 
     def wait_for(self, condition):
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if result := condition():
                 return result

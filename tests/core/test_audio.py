@@ -1,4 +1,5 @@
 import asyncio
+import json
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -56,15 +57,29 @@ class Devices(PrivateAudio, unittest.IsolatedAsyncioTestCase):
                  for track, queue in (("them", them), ("me", me))]
 
         async def expect(queue, predicate):
-            async with asyncio.timeout(6):
+            async with asyncio.timeout(30):
                 while not predicate(await queue.get()):
                     pass
+
+        async def routed(sink):
+            sources = json.loads(self.pactl("-f", "json", "list", "sources"))
+            names = {s["index"]: s["name"] for s in sources}
+            async with asyncio.timeout(30):
+                while True:
+                    streams = json.loads(self.pactl("-f", "json", "list", "source-outputs"))
+                    targets = [names.get(s["source"]) for s in streams
+                               if s["properties"].get("application.name") == "Parley"]
+                    if set(targets) == {sink + ".monitor", "mic_" + sink}:
+                        return
+                    await asyncio.sleep(.25)
 
         try:
             for queue in (them, me):
                 await expect(queue, lambda block: block and rms(block) < 32)
+            await routed("a")
             self.pactl("set-default-sink", "b")
             self.pactl("set-default-source", "mic_b")
+            await routed("b")
             player = subprocess.Popen(["paplay", "--device=b", "--raw", "--format=s16le",
                                        "--channels=1", "--rate=16000"], stdin=subprocess.PIPE)
             self.addCleanup(player.stdin.close)

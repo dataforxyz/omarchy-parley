@@ -45,10 +45,11 @@ class _Stream:
 class Segments:
     """One Output per track. Both counters are shared for the entire session."""
 
-    def __init__(self, config: EngineConfig, emit, ready, seg_ids, pair_ids):
+    def __init__(self, config: EngineConfig, emit, ready, seg_ids, pair_ids, warning=None):
         self.track = config.track
         self.emit = emit
         self.ready = ready
+        self.warning = warning
         self.seg_ids = seg_ids
         self.pair_ids = pair_ids
         self.streams = {"source": _Stream(config.source), "target": _Stream(config.target)}

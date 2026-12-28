@@ -20,7 +20,8 @@ _DIR = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
 def clean(text):
     """Keep spoken words on one terminal line, including when reading old sessions."""
     return "".join(" " if ch.isspace() else ch for ch in str(text)
-                   if ch.isspace() or unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
+                   if ch.isspace() or ch in "\u200c\u200d"
+                   or unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
 
 
 def readable(event):

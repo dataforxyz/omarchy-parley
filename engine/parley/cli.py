@@ -1,0 +1,219 @@
+"""Terminal and shell entry points. All live actions use the same Session."""
+import argparse
+import asyncio
+import importlib
+import importlib.util
+import json
+import subprocess
+import sys
+import termios
+from dataclasses import asdict
+
+from . import core, engines, keys, paths, sessions, settings
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally echoes all unknown arguments (possibly a pasted key).
+        self.print_usage(sys.stderr)
+        self.exit(2, "Invalid command or arguments. See parley --help.\n")
+
+
+def _run(args):
+    config = settings.load()
+    for key in settings.LIVE:
+        value = getattr(args, key, None)
+        if value is not None:
+            if not settings.valid(key, value):
+                return 2
+            config[key] = value
+    terminal = args.command == "listen" and not args.json
+    return asyncio.run(core.run(config, getattr(args, "device", None), terminal))
+
+
+def _control(args):
+    result = sessions.request({"cmd": args.command})
+    if args.json:
+        print(json.dumps(result))
+    elif result["ok"]:
+        if args.command == "status":
+            print(sessions.clean(f'{result["id"]}  {result["state"]}  {result["settings"]["engine"]}'))
+    else:
+        print(sessions.clean(result["code"]), file=sys.stderr)
+    if not result["ok"]:
+        return 3 if result["code"] == "not-running" else 1
+    return 0
+
+
+def _summon(args):
+    payload = json.dumps({"action": args.command}, separators=(",", ":"))
+    result = subprocess.run(["omarchy-shell", "shell", "summon", paths.PLUGIN_ID, payload])
+    return int(result.returncode != 0)
+
+
+def _settings(args):
+    if args.action == "set":
+        changes = {}
+        for entry in args.changes:
+            name, sep, value = entry.partition("=")
+            if not sep:
+                return 2
+            try:
+                changes[name] = json.loads(value)
+            except ValueError:
+                changes[name] = value
+        try:
+            result = settings.update(changes)
+        except ValueError:
+            print("Invalid settings", file=sys.stderr)
+            return 2
+    else:
+        result = settings.load()
+        if name := getattr(args, "name", None):
+            if name not in result:
+                return 3
+            result = result[name]
+    if args.json:
+        print(json.dumps(result))
+    elif isinstance(result, dict):
+        for name, value in result.items():
+            print(sessions.clean(name), "=", json.dumps(value))
+    else:
+        print(sessions.clean(result) if isinstance(result, str) else json.dumps(result))
+    return 0
+
+
+async def _engine_info():
+    async def key_status(provider):
+        status, _ = await keys.lookup(provider)
+        return status
+
+    available = engines.load().values()
+    providers = sorted({e.info.provider for e in available if e.info.provider})
+    results = await asyncio.gather(*(key_status(p) for p in providers))
+    statuses = dict(zip(providers, results))
+    return [dict(asdict(e.info), available=e.available(), key=statuses.get(e.info.provider))
+            for e in available]
+
+
+def _engines(args):
+    result = asyncio.run(_engine_info())
+    if args.json:
+        print(json.dumps(result))
+    else:
+        for item in result:
+            name = f'{item["id"]}  {item["label"]}'
+            key = "  key " + item["key"] if item["key"] else ""
+            print(sessions.clean(f'{name}  {item["available"] or "ready"}{key}'))
+    return 0
+
+
+def _read_key():
+    if not sys.stdin.isatty():
+        return sys.stdin.buffer.readline(16385)
+    old = termios.tcgetattr(0)
+    hidden = old.copy()
+    hidden[3] &= ~termios.ECHO
+    try:
+        termios.tcsetattr(0, termios.TCSANOW, hidden)
+        print("API key (hidden) ", end="", file=sys.stderr, flush=True)
+        return sys.stdin.buffer.readline(16385)
+    finally:
+        termios.tcsetattr(0, termios.TCSANOW, old)
+        print(file=sys.stderr)
+
+
+def _key(args):
+    provider = args.provider
+    if args.action == "status":
+        status, _ = asyncio.run(keys.lookup(provider))
+    else:
+        secret = _read_key() if args.action == "set" else None
+        if secret is not None and (len(secret) > 16384 or not secret.strip()):
+            return 2
+        status = asyncio.run(keys.change(provider, secret))
+    if args.json:
+        print(json.dumps({"provider": provider, "key": status}))
+    else:
+        print("Keyring unavailable or locked" if status == "unavailable" else status)
+    return int(status == "unavailable")
+
+
+def _sessions(args):
+    if args.action == "delete":
+        for session_id in args.ids:
+            paths.session_dir(session_id)
+        for session_id in args.ids:
+            try:
+                sessions.delete(session_id)
+            except BlockingIOError:
+                print("Cannot delete the live session", file=sys.stderr)
+                return 1
+            except FileNotFoundError:
+                return 3
+        return 0
+    if args.action == "show":
+        result = list(sessions.events(args.id))
+        if args.json:
+            print(json.dumps(result))
+        else:
+            for item in result:
+                if item["type"] in ("segment", "insight"):
+                    print(sessions.readable(item))
+    else:
+        result = sessions.list_sessions(getattr(args, "text", ""))
+        if args.json:
+            print(json.dumps(result))
+        else:
+            for item in result:
+                print(sessions.clean(f'{item["id"]}  {item["engine"]}  {item["preview"]}'))
+    return 0 if result or args.action in (None, "list") else 3
+
+
+def main():
+    parser = Parser(prog="parley")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name, func, group=commands):
+        cmd = group.add_parser(name)
+        cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        cmd.set_defaults(func=func)
+        return cmd
+
+    parser.set_defaults(json=False)
+    add("engine", _run)
+    listen = add("listen", _run)
+    for flag in ("engine", "mode", "source", "target", "device"):
+        listen.add_argument("--" + flag)
+    listen.add_argument("--mic", action=argparse.BooleanOptionalAction)
+    for name in ("start", "open"):
+        add(name, _summon)
+    for name in ("status", "stop"):
+        add(name, _control)
+    add("engines", _engines)
+    cfg = add("settings", _settings).add_subparsers(dest="action")
+    add("get", _settings, cfg).add_argument("name", nargs="?")
+    add("set", _settings, cfg).add_argument("changes", nargs="+")
+    key = add("key", _key).add_subparsers(dest="action", required=True)
+    for name in ("status", "set", "clear"):
+        add(name, _key, key).add_argument("provider")
+    saved = add("sessions", _sessions).add_subparsers(dest="action")
+    add("list", _sessions, saved)
+    add("search", _sessions, saved).add_argument("text")
+    add("show", _sessions, saved).add_argument("id")
+    add("delete", _sessions, saved).add_argument("ids", nargs="+")
+    for module in ("parley.agent", "parley.localsetup"):
+        if importlib.util.find_spec(module):
+            importlib.import_module(module).add_commands(commands)
+
+    args = parser.parse_args()
+    try:
+        return args.func(args)
+    except ValueError:
+        print("Invalid value", file=sys.stderr)
+        return 2
+    except OSError:
+        print("Cannot access the requested file or program", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 1

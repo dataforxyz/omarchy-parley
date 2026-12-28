@@ -80,6 +80,8 @@ async def capture(track, rate, fixed, receive):
                 sys.executable, "-IBS", __file__, str(os.getpid()), f"--device={device}",
                 "--raw", "--format=s16le", f"--rate={rate}", "--channels=1",
                 "--latency-msec=50", "--client-name=Parley",
+                # A vanished monitor must never fall back to the microphone.
+                "--property=node.dont-fallback=true", "--property=node.dont-reconnect=true",
             ) as proc:
                 watch = None if fixed else asyncio.create_task(_watch(proc, track, device))
                 try:
