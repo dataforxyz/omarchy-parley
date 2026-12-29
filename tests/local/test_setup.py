@@ -22,6 +22,9 @@ def tiny_wheel():
         for module in ("numpy/_core/_multiarray_umath", "ctranslate2/_ext",
                        "sentencepiece/_sentencepiece"):
             wheel.writestr(module + ".test.so", b"stub")
+        wheel.writestr("sherpa_onnx/__init__.py", "pass")
+        wheel.writestr("sherpa_onnx/lib/_sherpa_onnx.test.so", b"stub")
+        wheel.writestr("sherpa_onnx/lib/libonnxruntime.so", b"stub")
     return archive.getvalue()
 
 
@@ -47,13 +50,28 @@ class SetupTests(unittest.TestCase):
     def open_url(self, url, timeout):
         return io.BytesIO(self.payload[url.removeprefix("https://example.invalid/")])
 
-    def run_cli(self, *options, code=0):
-        args = self.parser.parse_args(["setup", "local", "--json", *options])
+    def run_cli(self, *options, code=0, kind="local"):
+        args = self.parser.parse_args(["setup", kind, "--json", *options])
         with contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
             status = args.func(args)
         output = [json.loads(line) for line in stdout.getvalue().splitlines()]
         self.assertEqual(status, code, output)
         return output
+
+    def test_installations_are_independent(self):
+        self.enterContext(mock.patch.object(localsetup, "speaker_wheels", localsetup.wheels))
+        self.enterContext(mock.patch.object(localsetup, "SPEAKER_MODELS", localsetup.MODELS[:1]))
+        self.run_cli("--yes", kind="speakers")
+        self.assertTrue(localsetup.ready("speakers"))
+        self.assertFalse(localsetup.ready())
+        self.run_cli("--yes")
+        self.run_cli("--remove", "--yes", kind="speakers")
+        self.assertTrue(localsetup.ready())
+        self.assertFalse(localsetup.ready("speakers"))
+        self.run_cli("--yes", kind="speakers")
+        self.run_cli("--remove", "--yes")
+        self.assertTrue(localsetup.ready("speakers"))
+        self.assertFalse(localsetup.ready())
 
     def test_status_and_decline_do_nothing(self):
         status, = self.run_cli("--status")

@@ -15,43 +15,57 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import paths
-from .local_artifacts import MODELS, wheels
+from .local_artifacts import MODELS, SPEAKER_MODELS, speaker_wheels, wheels
 
 
-def locations():
+def _artifacts(kind):
+    if kind == "speakers":
+        return speaker_wheels(), SPEAKER_MODELS
+    return wheels(), MODELS
+
+
+def locations(kind="local"):
     base = paths.data_dir()
-    return base / "runtime" / "local-v1", base / "models" / "local-v1"
+    folder = "speakers-v1" if kind == "speakers" else "local-v1"
+    return base / "runtime" / folder, base / "models" / folder
 
 
-def _signature():
-    return hashlib.sha256("".join(f.sha256 for f in wheels() + MODELS).encode()).hexdigest()
+def _signature(kind):
+    packages, files = _artifacts(kind)
+    return hashlib.sha256("".join(f.sha256 for f in packages + files).encode()).hexdigest()
 
 
-def ready() -> bool:
+def ready(kind="local") -> bool:
     """No imports, hashing large files, network access or directory creation."""
-    runtime, models = locations()
+    runtime, models = locations(kind)
+    packages, files = _artifacts(kind)
     try:
         marker = runtime / ".ready"
-        if (not wheels() or any(p.is_symlink() for p in
+        if (not packages or any(p.is_symlink() for p in
                                 (runtime.parent, runtime, models.parent, models, marker))
                 or not marker.is_file() or marker.stat().st_size != 64
-                or marker.read_text() != _signature()):
+                or marker.read_text() != _signature(kind)):
             return False
         lib = runtime / "lib"
-        return (all((models / f.name).is_file() and (models / f.name).stat().st_size == f.size
-                    for f in MODELS)
-                and all((lib / name / "__init__.py").is_file()
-                        for name in ("numpy", "ctranslate2", "sentencepiece", "yaml"))
-                and all(any(lib.glob(pattern)) for pattern in
-                        ("ctranslate2/_ext.*.so", "numpy/_core/_multiarray_umath.*.so",
-                         "sentencepiece/_sentencepiece.*.so")))
+        if not all((models / f.name).is_file() and (models / f.name).stat().st_size == f.size
+                   for f in files):
+            return False
+        if kind == "speakers":
+            checks = ("sherpa_onnx/__init__.py", "sherpa_onnx/lib/_sherpa_onnx.*.so",
+                      "sherpa_onnx/lib/libonnxruntime.so")
+        else:
+            checks = ("numpy/__init__.py", "ctranslate2/__init__.py", "sentencepiece/__init__.py",
+                      "yaml/__init__.py", "ctranslate2/_ext.*.so", "numpy/_core/_multiarray_umath.*.so",
+                      "sentencepiece/_sentencepiece.*.so")
+        return all(any(p.is_file() for p in lib.glob(pattern)) for pattern in checks)
     except (OSError, UnicodeError):
         return False
 
 
-def _status():
-    runtime, models = locations()
-    return dict(ready=ready(), bytes=sum(f.size for f in wheels() + MODELS),
+def _status(kind):
+    runtime, models = locations(kind)
+    packages, files = _artifacts(kind)
+    return dict(ready=ready(kind), bytes=sum(f.size for f in packages + files),
                 runtime=str(runtime), models=str(models))
 
 
@@ -198,30 +212,32 @@ def _unpack(tree, wheel):
                 shutil.copyfileobj(source, out)
 
 
-def _install(progress):
-    if not wheels():
+def _install(kind, progress):
+    packages, files = _artifacts(kind)
+    if not packages:
         raise ValueError("Local setup needs CPython 3.12–3.14 on x86_64 or aarch64.")
-    if ready():
+    if ready(kind):
         return
-    runtime, models = [_Tree(root, create=True) for root in locations()]
-    runtime.reserve([".ready", ".ready.tmp", ".part", *(f.name for f in wheels())])
-    models.reserve([".part", *(f.name for f in MODELS)])
+    runtime, models = [_Tree(root, create=True) for root in locations(kind)]
+    runtime.reserve([".ready", ".ready.tmp", ".part", *(f.name for f in packages)])
+    models.reserve([".part", *(f.name for f in files)])
     (runtime.root / ".ready").unlink(missing_ok=True)
     done = 0
-    for tree, artifacts in ((runtime, wheels()), (models, MODELS)):
+    for tree, artifacts in ((runtime, packages), (models, files)):
         for item in artifacts:
             _fetch(tree, item, lambda n: progress(item.name, done + n))
             done += item.size
-    for wheel in wheels():
+    for wheel in packages:
         _unpack(runtime, wheel)
         (runtime.root / wheel.name).unlink()
-    _atomic(runtime.root / ".ready", _signature().encode())
-    if not ready():
+    _atomic(runtime.root / ".ready", _signature(kind).encode())
+    if not ready(kind):
         raise ValueError("Local runtime is incomplete.")
 
 
 def _run(args):
-    status = _status()
+    kind = args.kind
+    status = _status(kind)
     if args.status:
         print(json.dumps(status))
         return 0
@@ -237,7 +253,7 @@ def _run(args):
     try:
         action = "Remove" if args.remove else "Download"
         if not args.json or not args.yes:
-            print(f'{action} Parley local ({total / 1e6:.1f} MB download)\n'
+            print(f'{action} Parley {kind} ({total / 1e6:.1f} MB download)\n'
                   f'{status["runtime"]}\n{status["models"]}', file=sys.stderr)
         if not args.yes:
             print("Continue? [y/N] ", file=sys.stderr, end="", flush=True)
@@ -246,10 +262,10 @@ def _run(args):
         if not args.remove or paths.data_dir().exists():
             with _lock():
                 if args.remove:
-                    for tree in [_Tree(root, create=False) for root in locations()]:
+                    for tree in [_Tree(root, create=False) for root in locations(kind)]:
                         tree.remove()
                 else:
-                    _install(progress)
+                    _install(kind, progress)
     except (OSError, ValueError, http.client.HTTPException, zipfile.BadZipFile, KeyboardInterrupt) as exc:
         detail = "Local setup failed. Please retry."
         if isinstance(exc, ValueError):
@@ -268,13 +284,18 @@ def _run(args):
     if args.json:
         print(json.dumps(dict(type="done", ready=not args.remove)))
     else:
-        print("\nLocal engine removed." if args.remove else "\nLocal engine ready.")
+        print(f"\nParley {kind} removed." if args.remove else f"\nParley {kind} ready.")
     return 0
 
 
 def add_commands(subparsers):
     setup = subparsers.add_parser("setup", help="Install or remove an optional engine")
-    parser = setup.add_subparsers(required=True).add_parser("local", help="Private CPU engine")
+    choices = setup.add_subparsers(required=True, dest="kind")
+    for kind, label in (("local", "Private CPU engine"), ("speakers", "Identify recorded speakers")):
+        _options(choices.add_parser(kind, help=label))
+
+
+def _options(parser):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--status", action="store_true", help="Print installation status as JSON")
     group.add_argument("--remove", action="store_true")

@@ -10,6 +10,9 @@ are supported. No key, GPU, uv, pip, sudo or system package changes are needed.
 - `bin/parley listen --engine local --source auto --target en` starts a session.
 - `bin/parley setup local --remove` removes the private runtime and models. It leaves sessions alone.
 
+[Identifying speakers in saved recordings](speakers.md) is a separate, optional
+download. Either feature can be installed and removed independently.
+
 Setup uses HTTPS to PyPI's file host, Hugging Face and GitHub. The
 [lock list](../engine/parley/local_artifacts.py) pins exact wheels, model revisions,
 byte counts and SHA-256 digests. Rerun setup after interruption or a Python minor
@@ -34,7 +37,9 @@ confuse automatic detection.
 One child serves both tracks across pauses and configuration changes. It runs at
 lower priority with at most four inference threads. It ends on session close,
 engine switch or parent death. Each track waits for a pause of 280 ms or cuts at
-4.2 seconds. Beyond two waiting phrases it drops the oldest and reports overload.
+4.2 seconds. Beyond two waiting phrases it drops the oldest and reports
+`overloaded`. A failed translation keeps the transcript and reports `missed`.
+The same warning covers uncertain speech and interrupted processing.
 Energy, noise, no-speech and confidence checks can suppress quiet words as well
 as false captions. Check important names, dates and amounts against the speaker.
 
