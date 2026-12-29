@@ -69,7 +69,7 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
                 await self.unlock.wait()
             return "set", provider + "-secret"
 
-        async def capture(track, rate, device, receive):
+        async def capture(track, rate, device, receive, switched):
             assert track not in self.sources
             self.sources[track] = (rate, receive)
             try:
@@ -283,6 +283,11 @@ class Switches(Scripted):
         self.assertFalse(self.log[-1]["complete"])
         self.assertEqual(sum(e.get("code") == "missed" for e in self.log), 1)
         self.assertEqual(self.first.closed, [True])
+
+    async def test_device_loss_is_not_silent(self):
+        self.sources["them"][1](None)
+        self.assertFalse(self.session.complete)
+        self.assertTrue(any(e.get("code") == "missed" for e in self.log))
 
     async def test_unplanned_disconnect(self):
         old = self.first.calls[0]

@@ -114,7 +114,9 @@ class Track:
         self.active = self.retry = None
         self.delay = .5
         self.feed = audio.Feed(self.set_state, noisy=name == "me", warning=session.warning)
-        self.capture = asyncio.create_task(audio.capture(name, audio.RATE, device, self.receive))
+        self.received = False
+        self.capture = asyncio.create_task(audio.capture(
+            name, audio.RATE, device, self.receive, self.interrupted))
         self.capture.add_done_callback(self.finished)
 
     def finished(self, task):
@@ -129,10 +131,20 @@ class Track:
         self.state, self.code = state, code
         self.session.refresh_state(code)
 
+    def interrupted(self):
+        if self.received and not self.stopped:
+            self.session.warning("missed", self.name)
+            self.session.record(self.name, None)
+            self.received = False
+
     def receive(self, block):
         if self.stopped:
             return
-        self.session.record(self.name, block)
+        if block is None:
+            self.interrupted()
+        else:
+            self.received = True
+            self.session.record(self.name, block)
         previous = self.feed.queue
         self.feed.receive(block)
         if self.feed.queue is None:

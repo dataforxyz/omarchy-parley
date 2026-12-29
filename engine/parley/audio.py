@@ -1,16 +1,10 @@
 """Capture a current PulseAudio source and gate the stream on long silence."""
-import asyncio
-import math
 import os
 import sys
 import time
-from array import array
-from collections import deque
-from contextlib import asynccontextmanager
-from operator import mul
 
 
-def _exec_recorder():
+def _exec_child():
     # Install the Linux parent-death signal in a fresh interpreter. Running
     # Python in Popen's preexec_fn is unsafe with threads (e.g. a DNS lookup).
     import ctypes
@@ -21,11 +15,20 @@ def _exec_recorder():
         raise SystemExit(1)
     if os.getppid() != int(sys.argv[1]):  # parent died before prctl
         raise SystemExit(1)
-    os.execvp("parec", ["parec", *sys.argv[2:]])
+    if sys.argv[2] == "pactl":
+        os.environ["LC_ALL"] = "C"
+    os.execvp(sys.argv[2], sys.argv[2:])
 
 
 if __name__ == "__main__":
-    _exec_recorder()
+    _exec_child()
+
+import asyncio
+import math
+from array import array
+from collections import deque
+from contextlib import asynccontextmanager, suppress
+from operator import mul
 
 from .engines.base import Chunk
 from .vad import rms
@@ -64,51 +67,81 @@ async def _device(track):
     return name + ".monitor" if output else name
 
 
-async def _watch(proc, track, device):
-    while True:
-        await asyncio.sleep(1.5)
-        try:
-            if device == await _device(track):
-                continue
-        except OSError:
-            pass
-        if proc.returncode is None:
-            proc.kill()  # unblock readexactly, then re-resolve the device
-        return
+def _child(*args):
+    return _process(sys.executable, "-IBS", __file__, str(os.getpid()), *args)
 
 
-async def capture(track, rate, fixed, receive):
-    """Call receive(bytes) for each chunk or receive(None) on device loss."""
-    delay = 0.5
+async def _watch(changed):
+    # Server changes include a new default. A periodic check in capture also
+    # covers the brief window before pactl has subscribed.
+    try:
+        async with _child("pactl", "subscribe") as proc:
+            async for line in proc.stdout:
+                if b" on server " in line:
+                    changed.set()
+    except OSError:
+        pass
+    while True:  # unsupported or disconnected subscription
+        changed.set()
+        await asyncio.sleep(.5)
+
+
+async def _record(device, rate, ready, receive):
+    async with _child(
+        "parec", f"--device={device}", "--raw", "--format=s16le", f"--rate={rate}",
+        "--channels=1", "--latency-msec=50", "--client-name=Parley",
+        # A vanished monitor must never fall back to the microphone.
+        "--property=node.dont-fallback=true", "--property=node.dont-reconnect=true",
+    ) as proc:
+        # Spawning the process alone does not mean it has opened its source.
+        async with asyncio.timeout(3):
+            first = await proc.stdout.readexactly(2)
+        ready.set()
+        stamp = None
+        while True:
+            async with asyncio.timeout(3):
+                block = first + await proc.stdout.readexactly(rate // 10 * 2 - len(first))
+                first = b""
+            if stamp is None:
+                stamp = time.time() - .1
+            receive(Chunk(block, stamp))
+            stamp += .1
+
+
+async def capture(track, rate, fixed, receive, switched=None):
+    """Call receive(Chunk) for each block or receive(None) on device loss."""
+    delay = .5
+
+    def deliver(block):
+        nonlocal delay
+        delay = .5
+        receive(block)
+
     while True:
+        changed = asyncio.Event()
+        device = reader = None
         try:
-            device = fixed or await _device(track)
-            async with _process(
-                sys.executable, "-IBS", __file__, str(os.getpid()), f"--device={device}",
-                "--raw", "--format=s16le", f"--rate={rate}", "--channels=1",
-                "--latency-msec=50", "--client-name=Parley",
-                # A vanished monitor must never fall back to the microphone.
-                "--property=node.dont-fallback=true", "--property=node.dont-reconnect=true",
-            ) as proc:
-                watch = None if fixed else asyncio.create_task(_watch(proc, track, device))
-                try:
-                    stamp = None
-                    while True:
-                        async with asyncio.timeout(3):
-                            block = await proc.stdout.readexactly(rate // 10 * 2)
-                        if stamp is None:
-                            stamp = time.time() - .1
-                        receive(Chunk(block, stamp))
-                        stamp += .1
-                        delay = 0.5
-                except asyncio.IncompleteReadError:
-                    if watch and watch.done():
-                        continue  # a default-device change needn't break the connection
-                finally:
-                    if watch:
-                        watch.cancel()
-                        await asyncio.gather(watch, return_exceptions=True)
-        except OSError:
+            async with asyncio.TaskGroup() as group:
+                if not fixed:
+                    group.create_task(_watch(changed))
+                while True:
+                    changed.clear()
+                    name = fixed or await _device(track)
+                    if name != device:
+                        ready = asyncio.Event()
+                        new = group.create_task(_record(name, rate, ready, deliver))
+                        await ready.wait()
+                        if reader:
+                            reader.cancel()
+                            if switched:
+                                switched()
+                        reader, device = new, name
+                    if fixed:
+                        await asyncio.Future()
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(5):
+                            await changed.wait()
+        except* (OSError, asyncio.IncompleteReadError):
             pass
         receive(None)
         await asyncio.sleep(delay)
