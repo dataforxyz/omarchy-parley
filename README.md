@@ -21,7 +21,7 @@ omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 
 Click the gear, press **Ctrl+,** in Parley or middle-click the bar icon. Settings lets you change the text size and pane layout. **Setup** opens the engine, language and recording choices.
 
-The bar uses your theme’s accent when ready, green headphones while listening and a red dot while saving audio. Pause and connection warnings stay visible beside the dot. Turn off **Use status colors** to match the other bar icons.
+Settings previews **Ready**, **Listening** and **Recording** in your theme’s colors. The bar shows headphones while Parley listens and a dot while it saves audio. Pause and connection warnings appear beside the dot. Turn off **Use status colors** to match the other bar icons.
 
 Hiding the icon keeps Parley enabled and preserves its place. Turn it back on in Settings or run `omarchy bar set dataforxyz.parley showIcon true --json`.
 
