@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""A private deterministic CLI double. No keyring, devices, or network."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+home = Path(os.environ["PARLEY_TEST_HOME"])
+scene = os.environ["PARLEY_SCENE"]
+args = [a for a in sys.argv[1:] if a not in ("--json", "--")]
+
+
+def log(**entry):
+    with (home / "calls").open("a") as out:
+        print(json.dumps(entry), file=out)
+
+
+def emit(data):
+    print(json.dumps(data, ensure_ascii=False), flush=True)
+
+
+def event(kind, **kw):
+    return dict(v=1, t=time.time(), type=kind, **kw)
+
+
+def engine_info(name, label, provider, rate):
+    installed = (home / "installed").exists()
+    available = "not-set-up" if not provider and not installed else None
+    key = "missing" if scene == "first" and not (home / "saved").exists() else "set"
+    langs = "es en fr de it pt ar ja zh hi he ru".split()
+    return dict(id=name, label=label, available=available, modes=["translate", "transcribe"],
+                cost_per_hour={"translate": rate, "transcribe": rate}, provider=provider,
+                key=key if provider else None, leaves_computer=bool(provider),
+                rate=24000, notes=[], sources=["auto", *langs], targets=langs)
+
+
+lines = [
+    ("¿Cómo vamos con la prueba del viernes?", "How are we doing with Friday’s test?"),
+    ("Ya terminamos los cambios en el mapa. Falta revisar las rutas a pie.",
+     "We’ve finished the changes to the map. We still need to review the walking routes."),
+    ("¿Podemos hacer la primera prueba en la plaza?", "Can we run the first test in the square?"),
+    ("Sí, y después caminar hasta la biblioteca.", "Yes, and walk to the library afterwards."),
+    ("Me gustaría saber si se entiende la señal cuando cambia la ruta.",
+     "I’d like to know if the sign makes sense when the route changes."),
+    ("¿Te refieres a la flecha azul o al letrero de la entrada?",
+     "Do you mean the blue arrow or the sign at the entrance?"),
+    ("A la flecha. Desde el otro lado de la calle casi no se ve.",
+     "The arrow. You can barely see it from across the street."),
+    ("Podemos probar dos tamaños y comparar las fotos.",
+     "We can try two sizes and compare the photos."),
+    ("Perfecto. ¿A qué hora nos vemos el viernes?", "Great. What time should we meet on Friday?"),
+    ("A las nueve, antes de que llegue el primer grupo.", "At nine, before the first group arrives."),
+    ("Entonces yo llevo las señales y tú", "Then I’ll bring the signs and you"),
+]
+now = time.time() - 740
+sessions = [dict(id=f"2026-06-{24-i:02}_090000", t=1782313200 - i * 86400,
+                 engine="openai-live", mode="translate", source="es", target="en", mic=True,
+                 preview=pair[0], seconds=1250+i*210, cost=0.55, live=False)
+            for i, pair in enumerate(lines[::2])]
+data = home / "prefs"
+settings = dict(engine="openai-live", mode="translate", source="auto" if scene == "first" else "es",
+                target="en", mic=scene not in ("first", "empty"),
+                insights=scene == "insights", setupDone=scene != "first", textSize=16,
+                split=.5, layout="auto", showSource=True, showTarget=True, saveAudio=False)
+if data.exists():
+    settings.update(json.loads(data.read_text()))
+
+
+def transcript(saved=False):
+    yield dict(event("session.started", id=sessions[0]["id"], **settings), t=now)
+    if not saved:
+        yield event("state", state="listening")
+        yield event("usage", seconds=740, cost=0.82)
+    count = 4200 if scene == "long" else (32 if scene == "scroll" else len(lines))
+    for i in range(count):
+        for j, side in enumerate(["source", "target"]):
+            words = lines[i % len(lines)][j]
+            if scene == "markup" and i == count - 1:
+                words = '<img src="https://example.invalid/tracker"> & <b>literal</b>'
+            if scene == "rtl" and i == count - 1 and not j:
+                words = "هل نلتقي في الساحة صباح الجمعة؟"
+            yield event("partial" if i == count - 1 and not saved else "segment", side=side,
+                        text=words, seg=i*2+j+1, track="me" if i % 2 else "them",
+                        start=now+i, end=now+i+1)
+
+
+log(args=args)
+if args[0] == "settings":
+    if args[1] == "set":
+        for arg in args[2:]:
+            k, v = arg.split("=", 1)
+            try:
+                settings[k] = json.loads(v)
+            except ValueError:
+                settings[k] = v
+        data.write_text(json.dumps(settings))
+    emit(settings)
+elif args[0] == "engines":
+    emit([engine_info("openai-live", "OpenAI Live", "openai", 2.04),
+          engine_info("openai-phrases", "OpenAI Phrases", "openai", .285),
+          engine_info("google-live", "Google Live", "google", 2.205),
+          engine_info("local", "Local · Whisper Small", None, None)])
+elif args[0] == "key":
+    if args[1] == "set":
+        if sys.stdin.read().strip() != "test-only":
+            sys.exit(1)
+        (home / "saved").touch()
+    emit(dict(provider=args[2], key="set"))
+elif args[0] == "setup":
+    if "--status" in args:
+        emit(dict(ready=False, bytes=800000000, models="", runtime=""))
+    else:
+        for i in range(10):
+            emit(dict(type="progress", downloaded=i*80000000, bytes=800000000, file="sample"))
+            time.sleep(.06)
+        if "--remove" in args:
+            (home / "installed").unlink(missing_ok=True)
+        else:
+            (home / "installed").touch()
+        emit(dict(type="done", ready="--remove" not in args))
+elif args[0] == "prompt":
+    print("Read the latest transcript." + (" Follow along." if "--proactive" in args else ""))
+elif args[0] == "sessions":
+    if args[1] == "show":
+        emit(list(transcript(True)))
+    elif args[1] == "delete":
+        (home / args[2]).touch()
+    else:
+        term = args[2].casefold() if args[1] == "search" else ""
+        rows = [s for s in sessions if not (home / s["id"]).exists() and term in s["preview"].casefold()]
+        emit(rows)
+        if not rows and term:
+            sys.exit(3)
+elif args[0] == "engine":
+    print("broken\n" + "x"*66000, flush=True)
+    emit(event("unknown"))
+    emit(event("segment", seg=1, side="source", track="them", text=[]))
+    for row in transcript():
+        emit(row)
+    if scene == "insights":
+        emit(event("insight", id="1", text="They’re splitting up the tasks. Offer to bring a camera for the comparison photos.", **{"from": "agent"}))
+    if scene == "error":
+        emit(event("error", code="no-credit", fatal=True, detail=""))
+        emit(event("session.ended", reason="error", saved=True, seconds=740, cost=.82))
+        sys.exit(1)
+    if scene == "crash":
+        sys.exit(7)
+    if scene in ("paused", "reconnecting"):
+        emit(event("state", state=scene))
+    log(ready=True)
+    for line in sys.stdin:
+        cmd = json.loads(line)
+        log(command=cmd)
+        if cmd["cmd"] == "stop":
+            break
+        if cmd["cmd"] == "configure":
+            if cmd.get("source") == "ja":
+                emit(event("error", code="unsupported-language", fatal=False, detail=""))
+            else:
+                settings.update(cmd)
+            emit(event("config", id=sessions[0]["id"], **settings))
+            emit(event("segment", seg=100000, track="them", side="source", text="Una frase más."))
+    emit(event("session.ended", reason="stopped", saved=True, seconds=740, cost=.82))
+else:
+    sys.exit(2)

@@ -1,0 +1,84 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "parley" as Parley
+import "parley/ui/Data.js" as Data
+
+ShellRoot {
+  id: scene
+  readonly property string name: Quickshell.env("PARLEY_SCENE")
+
+  Parley.Service { id: backend }
+  Parley.Window {
+    id: panel
+    service: backend
+    Component.onCompleted: open(JSON.stringify({action: ["first", "empty", "history", "archive"].includes(scene.name) ? "open" : "start"}))
+  }
+  function panes(item, result) {
+    if (!item) return
+    if (item.stream && item.following !== undefined && item.visible) {
+      const view = item.children.find(child => child.contentY !== undefined)
+      const index = view.indexAt(1, view.contentY + 1)
+      const row = view.itemAtIndex(index)
+      const pos = item.mapToItem(panel.workspace, 0, 0)
+      const top = view.mapToItem(panel.workspace, 0, 0)
+      result.push({x: pos.x, y: pos.y, width: item.width, height: item.height, top: top.y,
+        following: item.following, index: index, offset: row ? row.y - view.contentY : 0,
+        selected: item.selected, last: item.last, first: item.first, end: view.atYEnd})
+      return
+    }
+    for (let child of item.children || []) panes(child, result)
+  }
+  function controls(item, result) {
+    if (!item || !item.visible) return
+    if (item.hint !== undefined) {
+      const point = item.mapToItem(panel.workspace, item.width / 2, item.height / 2)
+      result.push({name: item.kind || item.hint || item.label, x: point.x, y: point.y,
+                   enabled: item.enabled, focused: item.activeFocus})
+    }
+    for (let child of item.children || []) controls(child, result)
+  }
+
+  // A private local probe avoids starting an entire Qt client to read each
+  // assertion. All clicks, wheel gestures and key presses still go through sway.
+  SocketServer {
+    id: probe
+    active: true
+    path: Quickshell.env("PARLEY_TEST_HOME") + "/probe.sock"
+    handler: Socket {
+      id: client
+      parser: SplitParser {
+        onRead: command => {
+          if (command === "again") panel.open('{"action":"start"}')
+          if (command === "update") probe.update()
+          client.write((command === "tools" ? probe.tools() : probe.read()) + "\n")
+          client.flush()
+          client.connected = false
+        }
+      }
+    }
+    function read() {
+      const state = []
+      scene.panes(panel.workspace, state)
+      return JSON.stringify({phase: backend.phase, loaded: !!panel.workspace,
+        count: backend.live.source.count, notes: backend.live.notes.count,
+        problem: backend.problem, notice: backend.notice, settings: backend.settings,
+        setup: panel.workspace && panel.workspace.setup, page: panel.workspace && panel.workspace.page, fetching: backend.fetching,
+        history: backend.sessions.length, panes: state, safe: Data.neutral("<img a='a'>"),
+        installed: backend.engine && backend.engine.available === null, progress: backend.downloaded,
+        installing: backend.installing})
+    }
+    function tools() {
+      const buttons = []
+      scene.controls(panel.workspace, buttons)
+      return JSON.stringify(buttons)
+    }
+    function update() {
+      const count = backend.live.source.count
+      for (let i = 0; i < 20; ++i) {
+        backend.receive(JSON.stringify({v:1, type:"partial", side:"source", track:"them",
+                        t:1, text:"Sentence ".repeat(i+1), seg: count * 2 - 1}))
+      }
+    }
+  }
+}
