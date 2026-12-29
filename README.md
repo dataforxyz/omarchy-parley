@@ -12,7 +12,7 @@ omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 
 1. Click **Parley** on the bar. Choose **Local** and **Download** for offline captions without an account, or choose a cloud engine and paste an [OpenAI key](https://platform.openai.com/api-keys) or [Google key](https://aistudio.google.com/apikey).
 2. Choose **Transcribe** for captions alone or **Translate** for both languages. For example, to read a Spanish call in English, set **Translate to** to **English**. Both Live engines detect the spoken language automatically when translating.
-3. Get everyone’s permission, then choose **Start listening** and play the call. The microphone starts off. Turn it on to include your voice as a separate **Me** track.
+3. Get everyone’s permission, then choose **Start listening**. Wait for **Listening** before playing the call. The microphone starts off. Turn it on to include your voice as a separate **Me** track.
 4. Click **Stop** or close the window to stop capture. After setup, right-click the bar icon to start or stop.
 
 **Help · F1** includes a quick guide and keyboard shortcuts. If nothing appears, check that your call is playing through the default sound output. After a silence, Parley waits for speech. If it skips words, try turning off the microphone or switching to **Transcribe**. Confirm important names, dates and amounts with the speaker.

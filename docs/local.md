@@ -18,7 +18,7 @@ Status works offline. Setup shows the size and destination before asking for con
 
 ## What to expect
 
-- Captions arrive at pauses or after about four seconds. If Auto mistakes a short phrase for another language, choose the spoken language in Setup.
+- Wait for **Listening** while the model loads. Captions arrive at pauses or after about four seconds. If Auto misidentifies a short phrase, choose the spoken language in Setup.
 - The worker uses up to four CPU threads at a lower priority and shares them between tracks. If it falls behind, Parley skips older audio and shows a warning. Close heavy applications, turn off the microphone or try transcription alone.
 - Quiet speech can be missed. A translation may be blank or inaccurate even when the original looks correct. Check names, dates and amounts with the speaker.
 

@@ -54,7 +54,7 @@ One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix s
 
 `start` and `end` are when the words were spoken, as nearly as can be known, never when their text arrived later: always within the audio its connection was given, so nothing from a retiring connection can sort after its replacement. `seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s. **Events are in the order they were finished, not spoken.** Anything that shows or prints a conversation orders segments by `start`, then `seg`. Sessions are ordered by the `t` of `session.started`, then id, never by id alone.
 
-Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `overloaded` (never fatal: the engine is skipping audio to keep up), `missed` (never fatal: some speech may be missing), `audio-not-saved` and `transcript-not-saved` (never fatal: the disk refused, captions go on), `internal`. Speech is never dropped without one of these last two.
+The UI translates each error `code`. The optional `detail` is for diagnostics. Codes include `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running` and `internal`. The nonfatal warnings `overloaded` and `missed` flag skipped audio or possible gaps in speech. `audio-not-saved` and `transcript-not-saved` flag disk errors while captions continue.
 
 ## Engine process stdin
 

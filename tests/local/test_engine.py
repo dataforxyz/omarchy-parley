@@ -101,9 +101,23 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await self.engine.run(CONFIG, audio(b"hola"), self.out)
         self.out.phrase.assert_called_once()
 
+    async def test_slow_start(self):
+        await self.engine.run(CONFIG, audio(b"one", b"two", b"three"), self.out)
+        self.out.warning.assert_not_called()
+        self.assertEqual([c.kwargs["source"] for c in self.out.phrase.call_args_list], ["one", "two", "three"])
+
     async def test_drop_oldest(self):
-        await self.engine.run(CONFIG, audio(*(str(i).encode() for i in range(10))), self.out)
-        self.assertEqual([call.kwargs["source"] for call in self.out.phrase.call_args_list], ["8", "9"])
+        decoded = asyncio.Event()
+        self.out.phrase.side_effect = lambda *args, **kwargs: decoded.set()
+
+        async def burst():
+            yield b"first"
+            await decoded.wait()
+            for i in range(10):
+                yield str(i).encode()
+
+        await self.engine.run(CONFIG, burst(), self.out)
+        self.assertEqual([c.kwargs["source"] for c in self.out.phrase.call_args_list], ["first", "8", "9"])
         self.assertEqual(self.out.warning.call_args.args[0], "overloaded")
 
     async def test_cancel_mid_phrase(self):

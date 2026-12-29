@@ -156,7 +156,7 @@
   "closeHelp": "Close help",
   "escape": "Go back or clear a selection",
   "guide.engine": "Get a key at platform.openai.com/api-keys or aistudio.google.com/apikey. Choose Local for free offline captions after a one-time download.",
-  "guide.listen": "Play a call or video and press Ctrl+Space. Add your own voice with Ctrl+M. The microphone is a second track and can double the cost.",
+  "guide.listen": "Press Ctrl+Space. Wait for Listening before playing a call or video. Ctrl+M adds your microphone as a second track and can double the cost.",
   "guide.silence": "No captions?",
   "guide.audio": "Check your sound output and volume. If words are missing, try Transcribe or turn off the mic. Confirm names, dates and amounts with the speaker.",
   "guide.save": "Closing Parley stops capture. Press Ctrl+H to find or delete transcripts on this computer. Recording audio is optional and requires consent.",

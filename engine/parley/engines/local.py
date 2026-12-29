@@ -108,16 +108,16 @@ class Local:
         if config.source not in self.info.sources or (target is not None and target not in self.info.targets):
             raise EngineError("unsupported-language", fatal=True)
 
-        # Keep consuming live audio during inference. Only two waiting phrases
-        # per track can queue up behind the one currently being decoded.
         from ..vad import phrases
 
-        queue = asyncio.Queue(maxsize=2)
+        # Allow one extra phrase while loading the model and decoding the first.
+        waiting = 3
+        queue = asyncio.Queue(maxsize=waiting)
 
         async def collect(deadline):
             try:
                 async for phrase in phrases(audio, self.info.rate, max_seconds=4.2, min_silence=0.28, short_silence=0.5):
-                    if queue.full():
+                    if queue.qsize() >= waiting:
                         queue.get_nowait()
                         out.warning("overloaded", "Skipped older audio to catch up.")
                     queue.put_nowait(phrase)
@@ -139,6 +139,7 @@ class Local:
                         if isinstance(phrase, Exception):
                             raise phrase
                         result = await self._exchange(phrase.pcm, config.source, target, previous)
+                        waiting = 2
                         if not result:
                             continue
                         if result.get("unsupported"):

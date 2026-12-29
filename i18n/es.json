@@ -156,7 +156,7 @@
   "closeHelp": "Cerrar ayuda",
   "escape": "Volver o quitar la selección",
   "guide.engine": "Obtén tu clave en platform.openai.com/api-keys o aistudio.google.com/apikey. Con Local, los subtítulos son gratis y sin conexión tras la descarga inicial.",
-  "guide.listen": "Reproduce una llamada o un video y pulsa Ctrl+Espacio. Con Ctrl+M incluyes tu voz en otra pista, lo que puede duplicar el costo.",
+  "guide.listen": "Pulsa Ctrl+Espacio y espera a que aparezca «Escuchando» antes de iniciar la llamada o el video. Ctrl+M añade tu voz en otra pista y puede duplicar el costo.",
   "guide.silence": "¿Sin subtítulos?",
   "guide.audio": "Revisa la salida de sonido y el volumen. Si faltan palabras, prueba Transcribir o apaga el micrófono. Confirma nombres, fechas y cantidades con quien habla.",
   "guide.save": "Al cerrar Parley se detiene la captura. Con Ctrl+H puedes buscar o borrar transcripciones locales. Pide permiso antes de grabar audio.",
