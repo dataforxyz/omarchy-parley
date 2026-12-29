@@ -40,20 +40,21 @@ One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix s
 
 | type | where | fields |
 |---|---|---|
-| `session.started` | both | `id`, `engine`, `mode`, `source`, `target`, `mic`, `path` (stdout only) |
+| `session.started` | both | `id`, `engine`, `mode`, `source`, `target`, `mic`, `saveAudio` (what this session really does), `path` (stdout only) |
 | `config` | both | same fields, after a live change |
 | `state` | stdout | `state`: `starting`, `listening`, `paused` (long silence, nothing is being sent), `reconnecting`, `stopping` ; optional `code`, `detail` |
-| `partial` | stdout | `seg`, `track`, `side`, `text`: the whole text so far for this segment, replacing the previous one |
+| `partial` | stdout | `seg`, `track`, `side`, `start`, `text` (empty withdraws it): the whole text so far for this segment, replacing the previous one |
 | `segment` | both | `seg`, `track`, `side`, `text`, `start`, `end`, optional `pair`, `lang`: final text, replaces the partial with the same `seg` |
 | `insight` | both | `id`, `text`, `from` |
 | `usage` | stdout, about every 5 s | `seconds` (audio sent, all tracks), `duration` (session length by the clock), `cost` (USD estimate or null) |
+| `recording` | stdout | `on`: whether audio is being saved to disk now, sent whenever that changes. The only thing the window may base its recording sign on |
 | `audio` | both | `track`, `file`, `start`, `rate`: a saved recording, once per track |
 | `error` | both | `code`, `detail` (short, key-free), `fatal` |
-| `session.ended` | both | `reason`: `stopped`, `error`, `shell-closed`; `saved` (bool), `complete` (false if words may be missing from the end), `seconds`, `duration`, `cost` |
+| `session.ended` | both | `reason`: `stopped`, `error`, `shell-closed`; `saved` (bool, false if any part could not be saved), `complete` (false if words may be missing anywhere), `seconds`, `duration`, `cost` |
 
-`seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s. **Events are in the order they were finished, not spoken.** Anything that shows or prints a conversation orders segments by `start`, then `seg`. Sessions are ordered by the `t` of `session.started`, then id, never by id alone.
+`start` and `end` are when the words were spoken, as nearly as can be known, never when their text arrived later: always within the audio its connection was given, so nothing from a retiring connection can sort after its replacement. `seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s. **Events are in the order they were finished, not spoken.** Anything that shows or prints a conversation orders segments by `start`, then `seg`. Sessions are ordered by the `t` of `session.started`, then id, never by id alone.
 
-Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `overloaded` (never fatal: the engine is skipping audio to keep up), `missed` (never fatal: some speech may be missing), `internal`. Speech is never dropped without one of these last two.
+Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `overloaded` (never fatal: the engine is skipping audio to keep up), `missed` (never fatal: some speech may be missing), `audio-not-saved` and `transcript-not-saved` (never fatal: the disk refused, captions go on), `internal`. Speech is never dropped without one of these last two.
 
 ## Engine process stdin
 
@@ -125,6 +126,8 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 
 - `out.warning(code, detail)` reports a non-fatal problem as an `error` event with `fatal: false`, without reconnecting. The core passes on each code at most once every 30 s.
 - `out.turn(side, id, text, final)` is for providers that revise. The core shows it as one replaceable partial and saves only the final text. `out.text` stays for append-only streams.
+- `audio` yields `Chunk`s, bytes that carry the time they were heard. `vad.phrases` takes its times from them.
+- **Audio captured for one provider never reaches another.** Waiting audio and the lead-in before speech survive a retry or a handover, and are dropped when the engine changes, with a `missed` warning if they held speech.
 - `out.handover()` is for a connection that must end soon, such as at a provider's session limit.
 - A raised `EngineError` while draining, or a drain cut off by the deadline, gives a `missed` warning and `complete: false`.
 - An engine may define `async def aclose()`. The core awaits it once, for at most 3 s, after all its `run()` calls have ended: at session exit and when switching to another engine. A later `run()` must still work. Engines must also clean up by themselves if the process is killed.

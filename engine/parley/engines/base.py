@@ -4,6 +4,17 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 
+class Chunk(bytes):
+    """100 ms of audio that remembers when it was heard: `t` is the Unix time of its first sample."""
+
+    t: float
+
+    def __new__(cls, pcm, t):
+        self = super().__new__(cls, pcm)
+        self.t = t
+        return self
+
+
 @dataclass(frozen=True)
 class EngineInfo:
     id: str
@@ -62,7 +73,7 @@ class Output(Protocol):
         """
 
     def sent(self, seconds: float) -> None:
-        """Audio uploaded and paid for. Only for engines with `reports_sent`."""
+        """Audio that was really uploaded, any added silence included. Only with `reports_sent`."""
 
     def handover(self) -> None:
         """This connection must end soon. The core ends `audio` here and starts another run()
@@ -77,7 +88,7 @@ class Engine(Protocol):
     def available(self) -> str | None:
         """None when usable, else an error code such as "not-set-up". Fast, no network."""
 
-    async def run(self, config: EngineConfig, audio: AsyncIterator[bytes], out: Output) -> None:
+    async def run(self, config: EngineConfig, audio: AsyncIterator[Chunk], out: Output) -> None:
         """One connection. `audio` yields 100 ms chunks in real time, silence included.
 
         When `audio` ends, flush, deliver the last words and return within 8 seconds.
