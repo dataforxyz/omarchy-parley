@@ -38,7 +38,7 @@ async def phrases(audio: AsyncIterator[bytes], rate: int, max_seconds=7.0,
         start = getattr(chunk, "t", end)
         if start is None:
             start = clock.now() - len(chunk) / (2 * rate)
-        if end is not None and abs(start - end) > .001:
+        if end is not None and start - end > .001:
             if voiced >= 3:
                 yield Phrase(bytes(buf), end - len(buf) / (2 * rate), end)
             buf.clear()

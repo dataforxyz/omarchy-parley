@@ -310,18 +310,46 @@ class Window(unittest.TestCase):
             self.assertEqual(json.loads((d.work / "prefs").read_text())["engine"], "local")
             (d.work / "hold").unlink()
 
-    def test_stop_shortcut_beats_a_focused_button(self):
-        for button in ("Include my microphone as a separate track", "engine"):
-            with self.subTest(button=button), display("empty") as d:
-                d.click("Start")
-                d.until(lambda s: s["phase"] == "listening")
-                d.click(button)
-                if button == "engine":
-                    d.keys("Escape")
-                mic = d.state()["settings"]["mic"]
-                d.keys("space", ctrl=True)
-                state = d.until(lambda s: s["phase"] == "idle")
-                self.assertEqual(state["settings"]["mic"], mic)
+    def test_stop_shortcut_beats_whatever_has_focus(self):
+        with display("empty") as d:
+            for name, *then in (("Include my microphone as a separate track",), ("engine", "Escape"),
+                                ("engine", "Down", "Down"), ("source", "Down"), (None, "F1")):
+                with self.subTest(name=name, then=then):
+                    d.click("Start")
+                    d.until(lambda s: s["phase"] == "listening")
+                    if name:
+                        d.click(name)
+                    if then:
+                        d.keys(*then)
+                    time.sleep(.2)
+                    before = d.state()["settings"]
+                    d.keys("space", ctrl=True)
+                    self.assertEqual(d.until(lambda s: s["phase"] == "idle")["settings"], before)
+                    self.assertEqual(d.calls()[-1].get("command", {}).get("cmd"), "stop")
+
+    def test_refusal_goes_back_to_the_last_accepted_choice(self):
+        with display("empty") as d:
+            (d.work / "installed").touch()
+            prefs = d.work / "prefs"
+            prefs.write_text(json.dumps({"engine": "openai-live", "mic": True}))
+            d.click("Start")
+            d.until(lambda s: s["phase"] == "listening")
+            (d.work / "hold").touch()  # answer by hand
+            for keys in (["Down"] * 3, ["Up"]):
+                d.click("engine")
+                d.keys(*keys, "Return")
+                time.sleep(.3)
+            self.assertEqual(d.state()["settings"]["engine"], "google-live")
+            reply = dict(id="2026-06-24_090000", engine="local", mode="translate", source="es",
+                         target="en", mic=True)
+            d.event("config", request=1, **reply)
+            d.event("error", code="no-key", fatal=False)
+            state = d.event("config", request=2, **reply)
+            self.assertEqual(state["settings"]["engine"], "local")
+            d.wait(lambda: json.loads(prefs.read_text())["engine"] == "local")
+            time.sleep(.4)
+            self.assertEqual(json.loads(prefs.read_text())["engine"], "local")
+            (d.work / "hold").unlink()
 
     def test_engine_change_keeps_saved_languages_it_supports(self):
         with display("empty") as d:

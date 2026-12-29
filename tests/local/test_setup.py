@@ -145,6 +145,11 @@ class SetupTests(unittest.TestCase):
             part.unlink()
             moved.rename(part)
 
+    def test_a_link_beside_the_packages_is_refused(self):
+        self.run_cli("--yes")
+        (self.runtime / "other").symlink_to("/")
+        self.assertFalse(localsetup.ready())
+
     def test_hash_and_size_failures(self):
         for bad in (b"broken", b"short", b"too long"):
             with self.subTest(bad=bad):

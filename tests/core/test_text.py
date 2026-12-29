@@ -104,6 +104,16 @@ class VoiceDetection(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(phrases[-1].start, 1002.8)
         self.assertLessEqual(phrases[-1].end, 1003.6)
 
+    async def test_a_late_start_does_not_cut_a_phrase(self):
+        # A recorder read late dates its first blocks by their arrival, so they overlap.
+        async def captured():
+            for i in range(20):
+                sound = b"\x01\x10" if i < 12 else b"\0\0"
+                yield Chunk(sound * 1600, 1000 + max(8, i) / 10)
+        found = [p async for p in vad.phrases(captured(), 16000)]
+        self.assertEqual(len(found), 1)
+        self.assertGreaterEqual(len(found[0].pcm), 12 * 3200)
+
     async def test_phone_call(self):
         path = paths.plugin_root() / "tests/fixtures/es-phone-call.wav"
         with wave.open(str(path)) as wav:

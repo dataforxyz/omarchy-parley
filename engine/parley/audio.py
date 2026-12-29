@@ -99,42 +99,30 @@ async def _record(device, rate, ready, receive):
             first = await proc.stdout.readexactly(2)
         ready.set()
         stamp = behind = None
-        early = []  # waiting for a time
         asleep = clock.slept()
         while True:
-            asked = clock.now()
             async with asyncio.timeout(3):
                 block = first + await proc.stdout.readexactly(rate // 10 * 2 - len(first))
                 first = b""
             # Count samples so buffering cannot blur the times, and lean slightly
             # towards the clock for drift. A busy moment only delays blocks, so
             # start over just after a sleep, or once it is clear some were lost.
-            now = clock.now()
+            latest = clock.now() - .1
             if clock.slept() - asleep > 1:
                 stamp, asleep = None, clock.slept()
-            elif stamp is not None and now - stamp > 1.1:
+            elif stamp is not None and latest - stamp > 1:
                 behind = behind or time.monotonic()
                 if time.monotonic() - behind > 3:
                     stamp = None
             else:
                 behind = None
             if stamp is None:
-                # Blocks that were already waiting are older than they seem. The
-                # first one that took an ordinary wait, neither none nor a stall
-                # of our own, ended just now. It dates those before it.
-                early.append(block)
-                if not .02 <= now - asked < .15 and len(early) < 30:
-                    continue
-                stamp, behind = now - .1 * len(early), None
-                for block in early:
-                    receive(Chunk(block, stamp))
-                    stamp += .1
-                early.clear()
-                continue
+                stamp, behind = latest, None
+            # Nothing was heard after it arrived. This also corrects a first
+            # block that was read late, without ever running backwards.
+            stamp = min(stamp, latest)
             receive(Chunk(block, stamp))
-            stamp += .1
-            if now - asked >= .02:  # not while catching up
-                stamp += max(-.0005, min(.0005, now - stamp))
+            stamp += .1 + min(.0005, latest - stamp)
 
 
 async def capture(track, rate, fixed, receive, switched=None):

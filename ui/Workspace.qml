@@ -143,12 +143,20 @@ FocusScope {
       }
     }
   }
-  // Not in the handler below: a focused button would take the Space first,
-  // and could switch the microphone back on instead of stopping.
+  // Not in the handler below: a focused button or an open list would take the
+  // Space first, and could change the microphone or engine instead of stopping.
+  // Popups block shortcuts of the window, so this one belongs to the whole
+  // shell, and works only while this window is the active one.
   Shortcut {
     sequence: "Ctrl+Space"
+    context: Qt.ApplicationShortcut
+    enabled: workspace.Window.active
     autoRepeat: false
-    onActivated: workspace.toggle()
+    onActivated: {
+      picker.close()
+      help.close()
+      workspace.toggle()
+    }
   }
   Keys.onPressed: event => {
     const ctrl = event.modifiers & Qt.ControlModifier

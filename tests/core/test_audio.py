@@ -118,7 +118,7 @@ class CaptureClock(unittest.IsolatedAsyncioTestCase):
                     if n == number and kind == "sleep" and starts[number] > time:
                         slept = seconds
                 time = max(time, starts[number] + (offset + 1) / size * .1 + .03)
-                if offset:
+                if offset == size - 1:
                     time += sum(s for n, kind, s in events if n == number and kind == "waiting")
                 return bytes(count)
 
@@ -145,11 +145,15 @@ class CaptureClock(unittest.IsolatedAsyncioTestCase):
         return zip(starts, stamps, strict=True)
 
     async def test_stalls_do_not_move_the_times(self):
-        for number, kind, seconds in ((-1, "stall", 1.2), (0, "waiting", 1.2), (0, "waiting", .2),
-                                      (1, "stall", 1.2), (20, "stall", 2.45), (30, "stall", 3.5),
-                                      (30, "waiting", 2.45)):
+        # `record` also checks that no block is dated after its arrival or before the last one.
+        for number, kind, seconds in ((-1, "stall", 1.2), (-1, "stall", 3.4), (0, "waiting", 1.2),
+                                      (0, "waiting", .045), (1, "stall", 1.2), (20, "stall", 2.45),
+                                      (30, "stall", 3.5), (30, "waiting", 2.45)):
             with self.subTest(number=number, kind=kind, seconds=seconds):
-                for heard, stamp in await self.record((number, kind, seconds)):
+                pairs = list(await self.record((number, kind, seconds)))
+                if number <= 0:  # nothing to go by until it has caught up
+                    pairs = pairs[int(seconds * 10) + 2:]
+                for heard, stamp in pairs:
                     self.assertAlmostEqual(stamp, heard, delta=.06)
 
     async def test_times_follow_the_clock_after_sleep(self):

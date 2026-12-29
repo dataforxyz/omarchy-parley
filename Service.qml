@@ -19,7 +19,7 @@ Item {
   // from the device and provider that are actually handling audio.
   property bool confirmed: false
   property bool savingAudio: false
-  property var pending: ({})
+  property var pending: ({})  // for each setting, choices the engine has not answered
   property int requests: 0
   readonly property var current: confirmed && active ? live.config : settings
   readonly property var receiving: engines.find(item => item.id === current.engine) || null
@@ -145,7 +145,7 @@ Item {
     if (active && !stopping && Object.keys(patch).length) {
       for (const key of Object.keys(patch)) {
         if (key === "insights") continue
-        pending[key] = {value: patch[key], request: requests + 1}
+        pending[key] = (pending[key] || []).concat({value: patch[key], request: requests + 1})
         if (!(key in before)) before[key] = saved[key]
       }
       engineProcess.write(JSON.stringify(Object.assign({cmd: "configure", request: ++requests}, patch)) + "\n")
@@ -326,10 +326,17 @@ Item {
     const current = {}
     const wanted = Object.assign({}, saved)
     for (const k of ["engine", "mode", "source", "target", "mic"]) {
-      const mine = pending[k]
-      if (mine && mine.value !== e[k]) {
-        // Not answered yet, or refused. An older refusal says nothing about it.
-        if (!(e.request >= mine.request)) continue
+      const asked = pending[k] || []
+      const last = asked[asked.length - 1]
+      if (last && last.value !== e[k]) {
+        const answered = asked.filter(ask => ask.request <= e.request)
+        const latest = answered[answered.length - 1]
+        // What the engine accepted is what a later refusal goes back to.
+        if (latest && latest.value === e[k]) before[k] = e[k]
+        if (answered.length < asked.length) {
+          pending[k] = asked.slice(answered.length)
+          continue
+        }
         if (wanted[k] !== before[k]) dirty[k] = wanted[k] = before[k]
       }
       delete pending[k]

@@ -65,7 +65,7 @@ def ready(kind="local") -> bool:
                       "yaml/__init__.py", "ctranslate2/_ext.*.so", "numpy/_core/_multiarray_umath.*.so",
                       "sentencepiece/_sentencepiece.*.so")
         if any(os.path.islink(os.path.join(folder, name))
-               for folder, folders, names in os.walk(lib) for name in folders + names):
+               for folder, folders, names in os.walk(runtime) for name in folders + names):
             return False
         return all(any(p.is_file() for p in lib.glob(pattern)) for pattern in checks)
     except (OSError, UnicodeError):
