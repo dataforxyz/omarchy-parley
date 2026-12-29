@@ -34,6 +34,26 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
         feed.end()
         self.assertEqual([block async for block in stream], [quiet] * 10 + [sound])
 
+    async def test_room_noise_pauses_a_microphone_but_speech_does_not(self):
+        noise = b"\x50\x00\xb0\xff" * 800   # rms 80
+        speech = b"\x00\x08\x00\xf8" * 800
+        states = []
+        feed = Feed(states.append, noisy=True)
+        for _ in range(1300):
+            feed.receive(noise)
+        self.assertEqual(states, ["paused"])
+        feed.receive(speech)
+        self.assertIsNotNone(feed.queue)
+        for _ in range(130):  # a talker who pauses for breath
+            for block in [speech] * 7 + [noise] * 3:
+                feed.receive(block)
+        self.assertEqual(states, ["paused"])
+        self.assertLess(feed.quiet, 10)
+        steady = Feed(states.append)  # computer audio keeps the fixed limit
+        for _ in range(1300):
+            steady.receive(noise)
+        self.assertEqual(states, ["paused"])
+
     async def test_skip_backlog_and_stale(self):
         feed = Feed(self.fail)
         with patch("parley.audio.time.monotonic", return_value=1):

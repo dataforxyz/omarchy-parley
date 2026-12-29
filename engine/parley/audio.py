@@ -30,6 +30,7 @@ _MUTE = 300     # 30 seconds, in 100 ms chunks
 _PAUSE = 1200   # 2 minutes
 _PREROLL = 10
 _BACKLOG = 30
+_SILENCE = 32
 
 
 @asynccontextmanager
@@ -107,12 +108,25 @@ async def capture(track, rate, fixed, receive):
 class Feed:
     """One bounded queue per uninterrupted stretch of audio, across reconnects."""
 
-    def __init__(self, state):
+    def __init__(self, state, noisy=False):
         self.state = state
+        # A microphone is never digitally silent, so follow the room's own noise.
+        self.levels = deque(maxlen=300) if noisy else None
         self.changed = asyncio.Event()
         self.queue = None
         self.quiet = 0
         self.lead = deque(maxlen=_PREROLL)
+
+    def silent(self, block):
+        level = rms(block)
+        if self.levels is None:
+            return level < _SILENCE
+        self.levels.append(level)
+        if len(self.levels) < 50:
+            return level < _SILENCE
+        # The cap keeps soft speech in a loud room from counting as silence.
+        noise = sorted(self.levels)[len(self.levels) // 10]
+        return level < max(_SILENCE, min(300, 3 * noise))
 
     def end(self):
         if self.queue is not None:
@@ -128,7 +142,7 @@ class Feed:
             self.state("reconnecting", "no-audio-device")
             return
         now = time.monotonic()
-        self.quiet = self.quiet + 1 if rms(block) < 32 else 0
+        self.quiet = self.quiet + 1 if self.silent(block) else 0
         if self.quiet > _MUTE:
             self.lead.append((now, block))
             if self.quiet == _PAUSE:

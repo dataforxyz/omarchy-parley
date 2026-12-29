@@ -1,16 +1,81 @@
-#!/bin/bash
-# Runs every test folder at the same time. Usage: tests/run [folder...]
-cd "$(dirname "$0")/.." || exit 1
-folders=("$@"); (( $# )) || for d in tests/*/; do [[ -n $(find "$d" -maxdepth 1 -name 'test_*.py' -print -quit) ]] && folders+=("$(basename "$d")"); done
-out=$(mktemp -d) || exit 1
-trap 'rm -r "$out"' EXIT
-for f in "${folders[@]}"; do
-  ( PYTHONPATH=engine timeout 180 python3 -m unittest discover -s "tests/$f" -t "tests/$f" >"$out/$f" 2>&1; echo $? >"$out/$f.code" ) &
-done
-wait
-status=0
-for f in "${folders[@]}"; do
-  code=$(<"$out/$f.code")
-  if [[ $code == 0 ]]; then echo "ok   $f: $(grep -E '^Ran ' "$out/$f")"; else echo "FAIL $f"; cat "$out/$f"; status=1; fi
-done
-exit $status
+#!/usr/bin/env python3
+"""Run the tests, several at once. Usage: tests/run [-j N] [folder or folder/part-of-a-test-name...]
+
+Every test runs in its own process, except classes with a setUpClass, which stay together.
+"""
+import os
+import subprocess
+import sys
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV = dict(os.environ, PYTHONPATH=str(ROOT / "engine"), PYTHONDONTWRITEBYTECODE="1")
+
+
+def cases(suite):
+    for item in suite:
+        yield from cases(item) if isinstance(item, unittest.TestSuite) else [item]
+
+
+def names(folder):
+    """Runs in its own process, because folders reuse module names."""
+    sys.path.insert(0, str(folder))
+    found = {}
+    for case in cases(unittest.defaultTestLoader.discover(str(folder), top_level_dir=str(folder))):
+        shared = type(case).setUpClass.__func__ is not unittest.TestCase.setUpClass.__func__
+        found[case.id().rpartition(".")[0] if shared else case.id()] = None
+    print("\n".join(found))
+
+
+def run(folder, name):
+    start = time.monotonic()
+    try:
+        done = subprocess.run([sys.executable, "-m", "unittest", name], cwd=ROOT / "tests" / folder,
+                              env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        code, output = done.returncode, done.stdout + done.stderr
+    except subprocess.TimeoutExpired as error:
+        code, output = 1, f"{name} is stuck\n{(error.stderr or b'').decode(errors='replace')}"
+    return folder, name, code, output, time.monotonic() - start
+
+
+def main(args):
+    if args[:1] == ["--names"]:
+        return names(Path(args[1]))
+    cpus = os.cpu_count() or 4
+    jobs = max(2, min(8, cpus - 2, int(cpus - os.getloadavg()[0])))  # leave room for other work
+    if args[:1] == ["-j"]:
+        jobs, args = int(args[1]), args[2:]
+    wanted = args or sorted({p.parent.name for p in (ROOT / "tests").glob("*/test_*.py")})
+    folders = list(dict.fromkeys(item.partition("/")[0] for item in wanted))
+    work = []
+    for folder in folders:
+        parts = [item.partition("/")[2] for item in wanted if item.partition("/")[0] == folder]
+        listed = subprocess.run([sys.executable, __file__, "--names", ROOT / "tests" / folder],
+                                env=ENV, capture_output=True, text=True)
+        if listed.returncode or not listed.stdout.strip():
+            sys.exit(f"No tests could be loaded from {folder}\n{listed.stderr}")
+        chosen = [n for n in listed.stdout.split() if any(part in n for part in parts)]
+        if not chosen:
+            sys.exit(f"No test matches in {folder}")
+        work += [(folder, name) for name in chosen]
+    start = time.monotonic()
+    with ThreadPoolExecutor(jobs) as pool:
+        results = list(pool.map(lambda item: run(*item), work))
+    for folder, name, code, output, _ in results:
+        if code:
+            print(f"FAIL {folder} {name}\n{output}")
+    for folder in folders:
+        mine = [r for r in results if r[0] == folder]
+        failed = sum(bool(r[2]) for r in mine)
+        slowest = max(mine, key=lambda r: r[4])
+        print(f"{'FAIL' if failed else 'ok  '} {folder}: {len(mine)} runs, {failed} failed, "
+              f"slowest {slowest[1].split('.', 1)[-1]} {slowest[4]:.1f} s")
+    print(f"{time.monotonic() - start:.1f} s with {jobs} at a time")
+    return any(r[2] for r in results)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

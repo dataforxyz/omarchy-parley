@@ -49,7 +49,7 @@ class Cli(PrivateHome, unittest.TestCase):
         self.script("secret-tool", "echo test-secret-value")
         result = self.cli(sys.executable, SCRIPTED, "key", "engines", "--json")
         self.assertNotIn(b"test-secret-value", result.stdout + result.stderr)
-        paid, free = json.loads(result.stdout)
+        paid, free, _ = json.loads(result.stdout)
         self.assertEqual(set(paid), {f.name for f in fields(EngineInfo)} | {"available", "key"})
         self.assertIsNone(paid["available"])
         self.assertEqual(paid["key"], "set")

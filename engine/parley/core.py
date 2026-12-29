@@ -37,7 +37,7 @@ class Track:
         cfg = session.current
         self.config = EngineConfig(cfg["mode"], cfg["source"], cfg["target"], name, session.key)
         self.price = self.engine.info.cost_per_hour[self.config.mode]
-        self.feed = audio.Feed(self.set_state)
+        self.feed = audio.Feed(self.set_state, noisy=name == "me")
         self.output = Segments(self.config, session.emit, self.ready, session.seg_ids,
                                session.pair_ids, session.warning)
         self.capture = asyncio.create_task(audio.capture(
@@ -262,7 +262,48 @@ class Session:
                 self.error("internal", "Engine shutdown failed")
         self.engine = self.key = None
 
+    async def prepare(self, config):
+        """Check a configuration before it can interrupt captions that work."""
+        engine, key = self.engine, self.key
+        if engine is None or self.current["engine"] != config["engine"]:
+            key = None
+            engine = engines.load().get(config["engine"])
+            code = engine.available() if engine else "not-set-up"
+            if code:
+                raise EngineError(code)
+            if provider := engine.info.provider:
+                self.lookup = asyncio.create_task(keys.lookup(provider))
+                try:
+                    status, key = await self.lookup
+                finally:
+                    self.lookup = None
+                if key is None:
+                    raise EngineError("no-key", "Keyring unavailable or locked"
+                                      if status == "unavailable" else "")
+        info = engine.info
+        if (config["mode"] not in info.modes or config["source"] not in info.sources or
+                (config["mode"] == "translate" and config["target"] not in info.targets)):
+            raise EngineError("unsupported-language")
+        return engine, key
+
     async def apply(self, config):
+        try:
+            engine, key = await self.prepare(config)
+        except asyncio.CancelledError:
+            if self.reason:
+                return
+            raise
+        except EngineError as exc:
+            self.error(exc.code, exc.detail, fatal=not self.tracks)
+            if self.tracks:
+                # Keep captioning as before, and tell the window what is in use.
+                for name, value in config.items():
+                    if self.desired[name] == value:
+                        self.desired[name] = self.current[name]
+                self.announce("config")
+            return
+        if self.reason:
+            return
         changed = self.current != config
         restart = any(self.current[k] != config[k] for k in ("engine", "mode", "source", "target"))
         wanted = ("them", "me") if config["mic"] else ("them",)
@@ -277,30 +318,8 @@ class Session:
             self.announce("config")
         if self.reason:
             return
-        if self.engine is None:
-            self.engine = engines.load().get(config["engine"])
-            code = self.engine.available() if self.engine else "not-set-up"
-            if code:
-                self.error(code, fatal=True)
-                return
-            if provider := self.engine.info.provider:
-                self.lookup = asyncio.create_task(keys.lookup(provider))
-                try:
-                    status, self.key = await self.lookup
-                except asyncio.CancelledError:
-                    return
-                finally:
-                    self.lookup = None
-                if self.key is None:
-                    detail = "Keyring unavailable or locked" if status == "unavailable" else ""
-                    self.error("no-key", detail, fatal=True)
-                    return
-        info = self.engine.info
-        if (config["mode"] not in info.modes or config["source"] not in info.sources or
-                (config["mode"] == "translate" and config["target"] not in info.targets)):
-            self.error("unsupported-language", fatal=True)
-            return
-        if info.cost_per_hour[config["mode"]] is not None and self.cost is None:
+        self.engine, self.key = engine, key
+        if engine.info.cost_per_hour[config["mode"]] is not None and self.cost is None:
             self.cost = 0
         for name in wanted:
             if name not in self.tracks:

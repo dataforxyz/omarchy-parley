@@ -50,7 +50,7 @@ def _request(command):
         return {"ok": False, "code": "not-running"}
     try:
         with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(1)
+            sock.settimeout(5)  # a busy laptop can be slow to answer
             sock.connect(str(address))
             sock.sendall((_json(command) + "\n").encode())
             with sock.makefile("rb") as stream:

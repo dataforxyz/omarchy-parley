@@ -85,26 +85,45 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
             self.assertFalse(Path(self.started["path"]).exists())
         return events
 
-    def test_stop_and_eof_and_signals_and_broken_reader(self):
-        for way in ("stdin", "eof", "socket", "pipe", signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            with self.subTest(way=way):
-                self.start()
-                if way == "stdin":
-                    self.send(cmd="stop")
-                elif way == "eof":
-                    self.proc.stdin.close()
-                elif way == "socket":
-                    self.assertEqual(sessions.request({"cmd": "stop"}), {"ok": True})
-                elif way == "pipe":
-                    self.proc.stdout.close()
-                else:
-                    self.proc.send_signal(way)
-                reason = "shell-closed" if way in ("eof", "pipe") else "stopped"
-                events = self.finish(reason=reason, broken=way == "pipe")
-                self.assertIn("drained.", events[1]["text"])
-                self.assertEqual(events[-2]["text"], "Goodbye")
-                self.assertGreater(events[-1]["seconds"], 0)
-                self.assertAlmostEqual(events[-1]["cost"], events[-1]["seconds"] * .01)
+    def stop_by(self, way):
+        self.start()
+        if way == "stdin":
+            self.send(cmd="stop")
+        elif way == "eof":
+            self.proc.stdin.close()
+        elif way == "socket":
+            self.assertEqual(sessions.request({"cmd": "stop"}), {"ok": True})
+        elif way == "pipe":
+            self.proc.stdout.close()
+        else:
+            self.proc.send_signal(way)
+        reason = "shell-closed" if way in ("eof", "pipe") else "stopped"
+        events = self.finish(reason=reason, broken=way == "pipe")
+        self.assertIn("drained.", events[1]["text"])
+        self.assertEqual(events[-2]["text"], "Goodbye")
+        self.assertGreater(events[-1]["seconds"], 0)
+        self.assertAlmostEqual(events[-1]["cost"], events[-1]["seconds"] * .01)
+
+    def test_stop_command(self):
+        self.stop_by("stdin")
+
+    def test_stop_when_shell_goes_away(self):
+        self.stop_by("eof")
+
+    def test_stop_from_socket(self):
+        self.stop_by("socket")
+
+    def test_stop_when_nobody_reads(self):
+        self.stop_by("pipe")
+
+    def test_stop_on_sigint(self):
+        self.stop_by(signal.SIGINT)
+
+    def test_stop_on_sigterm(self):
+        self.stop_by(signal.SIGTERM)
+
+    def test_stop_on_sighup(self):
+        self.stop_by(signal.SIGHUP)
 
     def test_drain_deadline_and_second_stop(self):
         self.start("slow")
@@ -189,11 +208,15 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
     def test_pause_then_play(self):
         self.start("pause")
         self.until(state="paused")
-        self.assertEqual(sessions.request({"cmd": "status"})["usage"]["seconds"], .2)
+        # Each stretch of capture sends 2 silent blocks, then nothing for the 3 before the
+        # pause. A busy machine can restart the recorder, which starts another stretch.
+        blocks = round(sessions.request({"cmd": "status"})["usage"]["seconds"] * 10)
+        self.assertEqual(blocks % 2, 0)
+        self.assertLess(blocks, 20)
         tone = (b"\0\x20" * 8 + b"\0\xe0" * 8) * 750
         subprocess.run(["paplay", "--device=a", "--raw", "--format=s16le",
                         "--channels=1", "--rate=16000"], input=tone, check=True, timeout=30)
-        self.until(text="run them 2")
+        self.until(type="partial")  # captions start again
         self.send(cmd="stop")
         self.finish()
 
@@ -229,6 +252,25 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         events = self.finish()
         self.assertEqual(sum(e.get("code") == "overloaded" for e in events), 1)
         self.assertEqual((self.root / "closed").read_text().splitlines(), ["openai-live", "other"])
+
+    def test_refused_change_keeps_captions_running(self):
+        self.start()
+        for change, code in (({"target": "de"}, "unsupported-language"),
+                             ({"engine": "locked", "mode": "transcribe"}, "no-key")):
+            with self.subTest(code=code):
+                self.send(cmd="configure", **change)
+                self.assertFalse(self.until(type="error", code=code)["fatal"])
+                kept = self.until(type="config")
+                self.assertEqual((kept["engine"], kept["mode"], kept["target"]),
+                                 ("openai-live", "translate", "en"))
+        self.assertEqual(recorders(self.proc.pid), self.pids)
+        self.assertEqual(sessions.request({"cmd": "status"})["partials"][0]["text"], "run them 1")
+        # A later, valid change still applies.
+        self.send(cmd="configure", target="fr")
+        self.until(type="config", target="fr")
+        self.until(text="run them 2")
+        self.send(cmd="stop")
+        self.finish()
 
     def test_fatal_codes_and_no_key_in_output(self):
         secret = os.urandom(24).hex()

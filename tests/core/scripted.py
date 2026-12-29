@@ -69,5 +69,6 @@ if script == "pause":
 
 fake = Scripted("openai-live", provider="example" if script in ("bad-key", "key") else None)
 other = Scripted("other")
-engines.load = lambda: {e.info.id: e for e in (fake, other)}
+locked = Scripted("locked", provider="example")
+engines.load = lambda: {e.info.id: e for e in (fake, other, locked)}
 raise SystemExit(cli.main())

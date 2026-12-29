@@ -1,13 +1,38 @@
 """Use only null sinks on a private PipeWire server, without hardware monitors."""
+import fcntl
 import os
 import shutil
 import subprocess
+import tempfile
+import threading
 import time
+from contextlib import suppress
 
 from support import PrivateHome
 
 PROGRAMS = ("dbus-run-session", "pipewire", "wireplumber", "pipewire-pulse",
             "pactl", "parec", "paplay")
+
+
+SLOTS = 4  # audio is real time, so more servers at once would starve each other
+
+
+def reserve():
+    """Wait for one of a few machine-wide places. Closing the file gives it back."""
+    names = [os.path.join(tempfile.gettempdir(), f"parley-audio-test-{os.getuid()}-{n}")
+             for n in range(SLOTS)]
+    files = [os.open(name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600) for name in names]
+    try:
+        while True:
+            for fd in files:
+                with suppress(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    files.remove(fd)
+                    return fd
+            time.sleep(.05)
+    finally:
+        for fd in files:
+            os.close(fd)
 
 
 def terminate(proc):
@@ -26,6 +51,7 @@ class PrivateAudio(PrivateHome):
         for program in PROGRAMS:
             if not shutil.which(program):
                 self.skipTest(f"{program} required for private audio tests")
+        self.addCleanup(os.close, reserve())
         bus = subprocess.Popen(["dbus-run-session", "--", "sh", "-c",
                                 'echo "$DBUS_SESSION_BUS_ADDRESS"; cat >/dev/null'],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -51,6 +77,27 @@ class PrivateAudio(PrivateHome):
         self.wait_for(lambda: "mic_a" in self.pactl("list", "short", "sources"))
         self.pactl("set-default-source", "mic_a")
         self.wait_for(lambda: self.pactl("get-default-source") == "mic_a")
+        self.wait_for(self.steady)
+
+    def steady(self):
+        """Audio can stall just after startup. Leave one reader on, so the clock keeps running."""
+        proc = subprocess.Popen(["parec", "--device=mic_a", "--raw", "--rate=16000", "--channels=1",
+                                 "--format=s16le", "--latency-msec=50"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stalled = threading.Timer(3, proc.kill)
+        stalled.start()
+        flowing = len(proc.stdout.read(32000)) == 32000  # one second
+        stalled.cancel()
+        if not flowing:
+            terminate(proc)
+            proc.stdout.close()
+            return False
+        drain = threading.Thread(target=lambda: [None for _ in iter(lambda: proc.stdout.read(65536), b"")])
+        drain.start()
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(drain.join)
+        self.addCleanup(terminate, proc)
+        return True
 
     def pactl(self, *args, check=True):
         assert os.environ["PULSE_SERVER"] == f"unix:{self.root}/pulse/native"
