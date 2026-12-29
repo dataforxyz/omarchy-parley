@@ -169,8 +169,9 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         paths.data_dir().parent.mkdir(parents=True, exist_ok=True)
         paths.data_dir().write_text("not a directory")
         self.launch("normal")
-        self.until(type="error", code="internal", fatal=False)
+        self.until(type="error", code="transcript-not-saved", fatal=False)
         self.until(type="partial")
+        self.assertFalse(sessions.request({"cmd": "status"})["saving"])
         self.send(cmd="stop")
         self.finish(saved=False)
 

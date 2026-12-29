@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -65,6 +66,36 @@ class Journals(PrivateHome, unittest.TestCase):
         self.assertEqual(sessions.list_sessions(".*"), [])
         sessions.delete(journal.id)
         self.assertFalse(journal.path.exists())
+
+    def test_transcript_survives_journal_read_error(self):
+        journal = self.create()
+        self.addCleanup(journal.close)
+        original = journal.path / paths.TRANSCRIPT
+        data = original.read_bytes()
+        inode = original.stat().st_ino
+        real_open = os.open
+
+        def fail(name, *args, **kwargs):
+            if name == paths.EVENTS:
+                raise OSError("read failed")
+            return real_open(name, *args, **kwargs)
+
+        with patch("parley.sessions.os.open", side_effect=fail):
+            with self.assertRaises(OSError):
+                journal.record(dict(type="session.ended", saved=True))
+        self.assertEqual(original.read_bytes(), data)
+        self.assertEqual(original.stat().st_ino, inode)
+
+    def test_corrupt_row_blocks_transcript_replacement(self):
+        journal = self.create()
+        self.addCleanup(journal.close)
+        transcript = journal.path / paths.TRANSCRIPT
+        inode = transcript.stat().st_ino
+        journal.log.write("broken row\n")
+        with self.assertRaises(OSError):
+            journal.record(dict(type="session.ended", saved=True))
+        self.assertEqual(transcript.stat().st_ino, inode)
+        self.assertIn("Straße", transcript.read_text())
 
     def test_empty_and_id_collision(self):
         empty = sessions.Journal()

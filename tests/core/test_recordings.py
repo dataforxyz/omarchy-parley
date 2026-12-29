@@ -108,6 +108,20 @@ class Recordings(Scripted):
         self.assertFalse(self.log[-1]["saved"])
         self.assertFalse(self.path().parent.exists())
 
+    async def test_recording_indicator_follows_capture(self):
+        self.assertTrue(self.log[0]["saveAudio"])
+        self.assertEqual([e["on"] for e in self.log if e["type"] == "recording"], [True])
+        self.first.calls[0].out.text("source", "Hello.")
+        self.sources["them"][1](None)
+        self.send(400)
+        await self.until(lambda: len(self.first.calls) == 2)
+        await self.end()
+        self.assertEqual([e["on"] for e in self.log if e["type"] == "recording"],
+                         [True, False, True, False])
+        saved = list(sessions.events(self.session.journal.id))
+        self.assertTrue(saved[0]["saveAudio"])
+        self.assertFalse(any(e["type"] == "recording" for e in saved))
+
     async def test_publish_failure_keeps_captions(self):
         out = self.first.calls[0].out
         with patch("os.sendfile", side_effect=OSError(errno.ENOSPC, "no space")):
@@ -116,7 +130,44 @@ class Recordings(Scripted):
         self.assertEqual([e["fatal"] for e in self.log if e["type"] == "error"], [False])
         out.text("source", "Still here.")
         await self.end()
-        self.assertTrue(self.log[-1]["saved"])
+        self.assertFalse(self.log[-1]["saved"])
+        self.assertTrue(self.session.command({"cmd": "status"})["saving"])
+
+    async def test_failed_audio_event_stops_publishing_both_tracks(self):
+        self.change(mic=True)
+        await self.until(lambda: len(self.first.calls) == 2)
+        journal = self.session.journal
+        original = journal.record
+
+        def fail(event):
+            if event["type"] == "audio":
+                raise OSError(errno.ENOSPC, "full")
+            original(event)
+
+        with patch.object(journal, "record", side_effect=fail):
+            self.first.calls[0].out.text("source", "Please keep captioning.")
+        self.assertFalse(self.path("me").exists())
+        self.assertFalse(self.session.reason)
+        self.assertFalse(self.session.command({"cmd": "status"})["saving"])
+        self.assertEqual([e["on"] for e in self.log if e["type"] == "recording"], [True, False])
+        await self.end()
+        self.assertFalse(self.log[-1]["saved"])
+
+    async def test_failed_last_write_changes_final_saved_flag(self):
+        self.first.calls[0].out.text("source", "First.")
+        self.assertTrue(self.session.command({"cmd": "status"})["saving"])
+        original = self.session.journal.record
+
+        def fail(event):
+            if event["type"] == "session.ended":
+                raise OSError("full")
+            original(event)
+
+        with patch.object(self.session.journal, "record", side_effect=fail):
+            await self.end()
+        self.assertFalse(self.log[-1]["saved"])
+        self.assertFalse(self.session.command({"cmd": "status"})["saving"])
+        self.assertTrue(any(e.get("code") == "transcript-not-saved" for e in self.log))
 
     async def test_disk_full_does_not_stop_captions(self):
         out = self.first.calls[0].out
@@ -130,4 +181,7 @@ class Recordings(Scripted):
         errors = [e for e in self.log if e["type"] == "error"]
         self.assertEqual(len(errors), 1)
         self.assertFalse(errors[0]["fatal"])
+        self.assertEqual(errors[0]["code"], "audio-not-saved")
+        self.assertFalse(self.log[-1]["saved"])
+        self.assertEqual([e["on"] for e in self.log if e["type"] == "recording"], [True, False])
         self.assertIn("Still here.", (self.path().parent / paths.TRANSCRIPT).read_text())

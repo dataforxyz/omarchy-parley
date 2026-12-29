@@ -328,6 +328,44 @@ class Switches(Scripted):
         self.assertAlmostEqual(self.session.usage()["cost"], .026)
         self.assertIn("duration", self.session.usage())
 
+    async def test_ignored_source_hint_is_not_a_language_label(self):
+        self.next.info = replace(self.next.info, source_modes=("transcribe",))
+        self.unlock.set()
+        self.change(engine="next", source="es")
+        await self.until(lambda: self.session.engine is self.next)
+        self.send(501)
+        await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
+        out = self.next.calls[0].out
+        out.text("source", "Hello")
+        out.text("source", ".")
+        out.turn("source", "a", "Hi", final=True)
+        out.phrase(0, 1, "Goodbye")
+        out.turn("source", "b", "Yes", final=True, lang="en")
+        self.assertEqual([e.get("lang") for e in self.log if e["type"] == "segment"],
+                         ["auto", "auto", "auto", "en"])
+        self.assertEqual(next(e for e in self.log if e["type"] == "partial")["lang"], "auto")
+        self.assertEqual(self.session.current["source"], "es")
+
+    async def test_reported_audio_counts_uploads_only_even_during_drain(self):
+        self.next.info = replace(self.next.info, reports_sent=True)
+        self.unlock.set()
+        self.first.calls[0].release.set()
+        self.change(engine="next")
+        await self.until(lambda: self.session.engine is self.next)
+        for sample in range(200, 210):
+            self.send(sample)
+        await self.until(lambda: self.next.calls and len(self.next.calls[0].blocks) == 10)
+        self.assertAlmostEqual(self.session.usage()["seconds"], .1)
+        live = self.next.calls[0]
+        live.out.sent(.4)
+        self.session.stop()
+        await self.until(lambda: live.drained)
+        live.out.sent(.15)
+        live.release.set()
+        await self.task
+        self.assertAlmostEqual(self.log[-1]["seconds"], .65)
+        self.assertAlmostEqual(self.log[-1]["cost"], .0065)
+
     async def test_source_ignored(self):
         self.first.info = replace(self.first.info, source_modes=("transcribe",))
         self.change(source="es")

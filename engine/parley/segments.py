@@ -103,7 +103,7 @@ class Segments:
         else:
             # An empty revision withdraws an earlier partial without saving it.
             self.emit("partial", seg=stream.seg, track=self.track, side=side,
-                      start=stream.start, text=stream.text)
+                      start=stream.start, lang=stream.lang, text=stream.text)
         if final:
             del self.turns[key]
 
@@ -132,7 +132,7 @@ class Segments:
             cut = _boundary(stream.text)
             if cut is None:
                 self.emit("partial", seg=stream.seg, track=self.track, side=side,
-                          start=stream.start, text=stream.text.rstrip())
+                          start=stream.start, lang=stream.lang, text=stream.text.rstrip())
                 return
             stream.text, delta = stream.text[:cut], stream.text[cut:]
             self._finish(side, stream)
