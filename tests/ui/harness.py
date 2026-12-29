@@ -101,8 +101,9 @@ class Display:
         return r.stdout.strip()
 
     def wait(self, condition):
-        until = time.monotonic() + 30
-        while time.monotonic() < until:
+        # Allow 30 seconds of polling. A suspended suite may wake up much
+        # later, before its compositor has had a chance to resume.
+        for _ in range(500):
             for p in self.processes:
                 if p.poll() is not None:
                     raise RuntimeError(f"{p.args[0]} exited with {p.returncode}")
@@ -118,7 +119,7 @@ class Display:
     def state(self):
         try:
             return self.probe("read")
-        except (FileNotFoundError, ConnectionRefusedError):
+        except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
             return {}
 
     def probe(self, command):
@@ -136,9 +137,16 @@ class Display:
         return self.run("wl-paste", "--no-newline")
 
     def click(self, name):
-        button = next((b for b in self.tools() if b["name"] == name and b["enabled"]), None)
-        if not button:
-            raise AssertionError(f"No active {name!r} control in {self.tools()}")
+        # Bindings change before Qt lays out a newly visible row. Wait until
+        # the control has a stable position before moving the pointer there.
+        last = None
+        def placed():
+            nonlocal last
+            current = next((b for b in self.tools() if b["name"] == name and b["enabled"]), None)
+            if current and last == current:
+                return current
+            last = current
+        button = self.wait(placed)
         self.pointer(button["x"], button["y"], "press button1", "release button1")
 
     def until(self, condition):
