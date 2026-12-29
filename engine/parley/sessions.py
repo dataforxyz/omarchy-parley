@@ -238,7 +238,7 @@ def ids():
 
 @contextmanager
 def directory(session_id):
-    paths.session_dir(session_id)  # validate before any disk access
+    paths.session_id(session_id)  # validate before any disk access
     with _root() as parent, paths.folder(session_id, parent) as folder:
         yield parent, folder
 

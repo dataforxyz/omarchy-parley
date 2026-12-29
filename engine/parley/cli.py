@@ -157,8 +157,6 @@ def _key(args):
 def _sessions(args):
     if args.action == "delete":
         for session_id in args.ids:
-            paths.session_dir(session_id)
-        for session_id in args.ids:
             try:
                 sessions.delete(session_id)
             except BlockingIOError:
@@ -236,9 +234,10 @@ def main():
     add("list", _sessions, "list saved sessions", saved)
     add("search", _sessions, "search transcripts, using - to read privately from stdin", saved).add_argument("text")
     show = add("show", _sessions, "print a transcript", saved)
-    show.add_argument("id")
+    show.add_argument("id", type=paths.session_id)
     show.add_argument("--max-bytes", type=int, help="refuse larger session files before reading them")
-    add("delete", _sessions, "delete sessions and their recordings permanently", saved).add_argument("ids", nargs="+")
+    delete = add("delete", _sessions, "delete sessions and their recordings permanently", saved)
+    delete.add_argument("ids", nargs="+", type=paths.session_id)
     for module in (agent, localsetup, speakers):
         module.add_commands(commands)
 

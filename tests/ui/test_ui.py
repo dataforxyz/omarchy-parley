@@ -58,6 +58,8 @@ tools = ("sway", "swaymsg", "qs", "quickshell", "wtype", "grim", "wl-paste")
 class Window(unittest.TestCase):
     def test_help_and_escape(self):
         with display("first", "420x260", theme="catppuccin-latte", language="es") as d:
+            d.keys("m", ctrl=True)
+            d.until(lambda s: s["settings"]["mic"])
             d.click("Ayuda · F1")
             self.assertIn("platform.openai.com/api-keys", " ".join(d.probe("labels")))
             d.keys("Right")
@@ -67,7 +69,9 @@ class Window(unittest.TestCase):
             self.assertNotIn({"args": ["engine"]}, d.calls())
         with display() as d:
             d.keys("F1")
-            d.click("Close help")
+            d.wait(lambda: any(b["name"] == "Close help" for b in d.tools()))
+            d.keys("F1")
+            d.wait(lambda: all(b["name"] != "Close help" for b in d.tools()))
             d.keys("Escape")
             self.assertTrue(d.state()["loaded"])
             self.assertEqual(d.state()["phase"], "listening")
@@ -75,6 +79,19 @@ class Window(unittest.TestCase):
             d.until(lambda s: s["notice"] == "promptCopied")
             self.assertTrue(any(b["name"] == "Connect an agent" and b["focused"] for b in d.tools()))
             self.assertIn("Audio goes to OpenAI", d.probe("labels"))
+
+    def test_close_through_popup(self):
+        for scene, popup in (("live", "Help · F1"), ("live", "engine"), ("speakers", "Identify speakers")):
+            with self.subTest(popup=popup), display(scene) as d:
+                d.click(popup)
+                d.keys("w", ctrl=True)
+                d.until(lambda s: not s["loaded"] and s["phase"] == "idle")
+                if scene == "live":
+                    d.wait(lambda: {"command": {"cmd": "stop"}} in d.calls())
+                d.probe("open")
+                d.wait(lambda: '"Parley"' in d.run("swaymsg", "-rt", "get_tree"))
+                d.keys("h", ctrl=True)
+                d.until(lambda s: s["page"] == "history")
 
     def test_regression_fresh_start(self):
         with display("empty") as d:
@@ -136,6 +153,16 @@ class Window(unittest.TestCase):
         with display() as d:
             self.assertEqual("no-audio-device", d.event("state", state="reconnecting", code="no-audio-device")["problem"])
             self.assertEqual("", d.event("state", state="listening")["problem"])
+
+    def test_alerts_leave_room_for_captions(self):
+        with display("live", "420x260", language="es") as d:
+            d.event("error", code="audio-not-saved", fatal=False)
+            d.event("state", state="reconnecting", code="network")
+            d.event("error", code="missed", fatal=False)
+            d.wait(lambda: "Sin conexión" in " ".join(d.probe("labels")))
+            self.assertTrue(any(b["name"] == "Detener" for b in d.tools()))
+            for p in d.state()["panes"]:
+                self.assertGreaterEqual(p["y"] + p["height"] - p["top"], 20)
 
     def test_regression_order(self):
         with display("order") as d:
@@ -423,7 +450,11 @@ class Window(unittest.TestCase):
                     d.until(lambda s: not s["fetching"])
                 d.keys("Return")
                 d.until(lambda s: s["page"] == "archive")
-                self.assertEqual(d.state()["notice"], "" if ended else "incomplete")
+                if ended is False:
+                    d.click("Copy entire pane")
+                    d.until(lambda s: s["notice"] == "copied")
+                    d.until(lambda s: not s["notice"])
+                self.assertEqual("words may be missing from this call" in " ".join(d.probe("labels")), ended is False)
 
     def test_storage_failures(self):
         with display("recording", "420x260") as d:
@@ -537,7 +568,7 @@ class Window(unittest.TestCase):
             self.assertFalse((d.work / "voices").exists())
             d.click("Download")
             d.until(lambda s: s["available"])
-            d.click("Auto")
+            d.wait(lambda: any(b["name"] == "Auto" and b["focused"] for b in d.tools()))
             d.keys(text="2")
             hold = d.work / "hold"
             hold.touch()
@@ -671,6 +702,7 @@ class Window(unittest.TestCase):
             d.until(lambda s: s["phase"] == "listening")
             self.assertTrue((d.work / "saved").exists())
             self.assertNotIn("test-only", str(d.calls()) + d.log.read_text())
+            self.assertNotIn("Binding loop", d.log.read_text())
             d.click("mode")
             d.keys("Down", "Return")
             d.until(lambda s: s["settings"]["mode"] == "transcribe" and len(s["panes"]) == 1)
@@ -715,6 +747,17 @@ class Window(unittest.TestCase):
             self.assertTrue((d.work / "installed").exists())
             d.click("Remove")
             d.until(lambda s: not s["installed"])
+
+    def test_delete_selected_session(self):
+        with display("history") as d:
+            d.keys("Tab", "Down", "Delete")
+            d.wait(lambda: any(b["name"] == "Cancel" and b["focused"] for b in d.tools()))
+            d.keys("Return")
+            self.assertNotIn("delete", str(d.calls()))
+            d.keys("Delete", "Tab", "Return")
+            d.wait(lambda: "delete" in str(d.calls()))
+            self.assertEqual([c["args"] for c in d.calls() if "delete" in c.get("args", [])],
+                             [["sessions", "delete", "2026-06-23_090000"]])
 
     def test_saved_session(self):
         with display("history", "820x550", theme="catppuccin") as d:

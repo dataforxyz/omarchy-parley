@@ -114,6 +114,18 @@ class VoiceDetection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(found), 1)
         self.assertGreaterEqual(len(found[0].pcm), 12 * 3200)
 
+    async def test_short_phrases_keep_context_and_the_next_onset(self):
+        tone, quiet = b"\x01\x10" * 1600, bytes(3200)
+
+        async def audio():
+            yield tone + quiet * 3 + tone + quiet * 5 + tone * 22 + quiet * 3 + tone
+
+        found = [p async for p in vad.phrases(audio(), 16000, min_silence=.28, short_silence=.5)]
+        self.assertEqual(len(found), 3)
+        self.assertTrue(found[0].pcm.startswith(tone + quiet * 3 + tone))
+        self.assertTrue(found[1].pcm.startswith(bytes(5120) + tone))
+        self.assertTrue(found[2].pcm.endswith(tone))
+
     async def test_phone_call(self):
         path = paths.plugin_root() / "tests/fixtures/es-phone-call.wav"
         with wave.open(str(path)) as wav:

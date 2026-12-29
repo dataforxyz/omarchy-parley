@@ -21,7 +21,7 @@ def rms(pcm: bytes) -> float:
 
 
 async def phrases(audio: AsyncIterator[bytes], rate: int, max_seconds=7.0,
-                  min_silence=0.45) -> AsyncIterator[Phrase]:
+                  min_silence=0.45, short_silence=None) -> AsyncIterator[Phrase]:
     """Keep 160 ms either side of speech, including a short final word on drain."""
     frame = 2 * (rate // 50)  # 20 ms
     limit = max(frame, int(max_seconds * rate) * 2)
@@ -66,11 +66,16 @@ async def phrases(audio: AsyncIterator[bytes], rate: int, max_seconds=7.0,
                 lead.append(block)
                 continue
             buf.extend(block)
-            if quiet / 50 >= min_silence or len(buf) + frame > limit:
+            # A little more context helps local models translate short greetings.
+            pause = short_silence if short_silence and len(buf) - quiet * frame < 4 * rate else min_silence
+            if quiet / 50 >= pause or len(buf) + frame > limit:
                 if voiced >= 3:  # ignore isolated clicks
                     trim = max(0, quiet - padding) * frame
                     yield Phrase(bytes(buf[:len(buf) - trim]), end - len(buf) / (2 * rate),
                                  end - trim / (2 * rate))
+                    if pause > min_silence:  # keep the next word's lead-in during the extra wait
+                        first = len(buf) - min(trim, padding * frame)
+                        lead.extend(buf[i:i + frame] for i in range(first, len(buf), frame))
                 buf.clear()
                 voiced = quiet = 0
     if voiced >= 3:

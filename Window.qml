@@ -74,7 +74,7 @@ Item {
     Loader {
       id: body
       anchors.fill: parent
-      focus: true
+      onLoaded: forceActiveFocus()
       active: panel.opened && !!panel.service && panel.service.loaded
       sourceComponent: Workspace {
         service: panel.service

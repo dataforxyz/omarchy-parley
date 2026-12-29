@@ -133,6 +133,7 @@ Flickable {
         Layout.fillWidth: true
         password: true
         passwordMaskDelay: 0
+        font.letterSpacing: text.length ? Math.round(Style.font.subtitle / 4) : 0
         maximumLength: 16384
         inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
         hint: setup.tr.t("keyHint").arg(setup.desk.provider(setup.engine))
@@ -142,6 +143,7 @@ Flickable {
         visible: !!setup.keyPage
         label: setup.tr.t("getKey")
         hint: setup.keyPage
+        Accessible.name: label + " · " + setup.desk.provider(setup.engine)
         iconText: "󰏌"
         onClicked: Qt.openUrlExternally(setup.keyPage)
       }
@@ -187,7 +189,11 @@ Flickable {
     }
     RowLayout {
       Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
-      MicButton { desk: setup.desk; Layout.fillHeight: true }
+      MicButton {
+        desk: setup.desk
+        label: setup.desk.tiny ? "" : setup.tr.t("microphone")
+        Layout.fillHeight: true
+      }
       Tool {
         id: start
         label: setup.tr.t(setup.missing ? "downloadFirst" : setup.keyVisible && !secret.text.trim() ? "keyFirst" :

@@ -266,6 +266,7 @@ Item {
     savingAudio = false
     settings = saved
     stopping = false
+    if (failed && !ended) live.incomplete = true
     if (failed && !problem) problem = "crashed"
     phase = failed || (problem && ended) ? "error" : "idle"
   }
@@ -378,10 +379,8 @@ Item {
       }
       break
     case "error":
-      if (e.code === "audio-not-saved" || e.code === "transcript-not-saved") {
-        live.accept(e)
-        break
-      }
+      live.accept(e)
+      if (e.code === "audio-not-saved" || e.code === "transcript-not-saved") break
       if (["overloaded", "missed"].includes(e.code) && !e.fatal) report(e.code)
       else problem = Data.errorCode(e.code)
       if (e.fatal) phase = "error"
@@ -389,8 +388,8 @@ Item {
     case "session.ended":
       ended = true
       savingAudio = false
+      if (notice === "missed" || notice === "overloaded") notice = ""
       live.accept(e)
-      if (e.complete === false) report("incomplete")
       if (e.reason === "error" && !problem) problem = "internal"
       began = 0
       // Final usage supersedes any earlier estimate.
@@ -483,7 +482,6 @@ Item {
             !(service.active && service.archivedId === service.sessionId) &&
             !service.sessions.some(row => row.id === service.archivedId && row.live === true)) service.archive.incomplete = true
         service.cancelQuery()
-        if (service.archive.incomplete) service.report("incomplete")
         if (service.archive.audio) service.speakers.load(service.archivedId)
         service.archiveReady()
       }

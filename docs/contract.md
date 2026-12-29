@@ -85,27 +85,27 @@ Unknown keys are kept on write, invalid values fall back to the default on read.
 
 Every read command takes `--json`. Exit codes are 0 for success, 1 for failure, 2 for incorrect usage and 3 for no matching session or data. `sessions show --max-bytes N` exits 4 before reading a larger journal. The window uses a 32 MiB limit.
 
-| Command | Does | Owner |
-|---|---|---|
-| `engine` | the engine process | core |
-| `listen [--engine --mode --source --target --mic --device]` | same, in a terminal, without the shell | core |
-| `stop`, `status` | through the control socket | core |
-| `mic [on/off]` | through the control socket; switches the microphone for the live session only | core |
-| `open`, `start` | `omarchy-shell shell summon dataforxyz.parley '{"action":"open"/"start"}'`; anything but `ok` is a failure that says how to enable the plugin | core |
-| `settings [get [KEY] / set KEY=VALUE…]` | | core |
-| `engines` | every engine's info, languages, key status, cost | core |
-| `key status/set/clear PROVIDER` | keyring, `service=parley account=<provider>`; `set` reads stdin only | core |
-| `sessions [list/show ID/search TEXT/delete ID…]` | `search -` reads the text from stdin | core |
-| `setup local [--status / --remove]` | local engine download or removal, asks first unless `--yes` | local |
-| `tail [--seconds N / --lines N]` | latest transcript, including current partials when live | agent |
-| `follow [--session ID]` | prints segments as they arrive, waits for the next session if none | agent |
-| `insight TEXT [--from NAME]` | posts to the live session; `insight -` reads one line from stdin | agent |
-| `setup speakers [--status / --remove]` | speaker models, same rules and output as `setup local` | local |
-| `speakers ID [--count N / --show / --name N]` | identify or name the speakers in a saved recording | local |
-| `prompt [--proactive]` | prints the ready-to-paste agent prompt | agent |
-| `mcp` | stdio MCP server | agent |
+| Command | Purpose |
+|---|---|
+| `engine` | the engine process |
+| `listen [--engine --mode --source --target --mic --device]` | same, in a terminal, without the shell |
+| `stop`, `status` | through the control socket |
+| `mic [on/off]` | through the control socket; switches the microphone for the live session only |
+| `open`, `start` | `omarchy-shell shell summon dataforxyz.parley '{"action":"open"/"start"}'`; anything but `ok` is a failure that says how to enable the plugin |
+| `settings [get [KEY] / set KEY=VALUE…]` | read or update preferences |
+| `engines` | every engine's info, languages, key status, cost |
+| `key status/set/clear PROVIDER` | keyring, `service=parley account=<provider>`; `set` reads stdin only |
+| `sessions [list/show ID/search TEXT/delete ID…]` | `search -` reads the text from stdin |
+| `setup local [--status / --remove]` | local engine download or removal, asks first unless `--yes` |
+| `tail [--seconds N / --lines N]` | latest transcript, including current partials when live |
+| `follow [--session ID]` | prints segments as they arrive, waits for the next session if none |
+| `insight TEXT [--from NAME]` | posts to the live session; `insight -` reads one line from stdin |
+| `setup speakers [--status / --remove]` | speaker models, same rules and output as `setup local` |
+| `speakers ID [--count N / --show / --name N]` | identify or name the speakers in a saved recording |
+| `prompt [--proactive]` | prints the ready-to-paste agent prompt |
+| `mcp` | stdio MCP server |
 
-`cli.py` dispatches; agent commands live in `agent.py`, which exposes `add_commands(subparsers)`. Same for `localsetup.py`.
+`cli.py` dispatches commands. `agent.py`, `localsetup.py` and `speakers.py` register theirs with `add_commands(subparsers)`.
 
 ## Shapes shared between modules
 
@@ -133,7 +133,7 @@ Every read command takes `--json`. Exit codes are 0 for success, 1 for failure, 
 - A raised `EngineError` while draining, or a drain cut off by the deadline, gives a `missed` warning and `complete: false`.
 - An engine may define `async def aclose()`. The core awaits it once, for at most 3 s, after all its `run()` calls have ended: at session exit and when switching to another engine. A later `run()` must still work. Engines must also clean up by themselves if the process is killed.
 
-- `vad.py` (core) offers `async def phrases(audio, rate, max_seconds=7.0, min_silence=0.45) -> AsyncIterator[Phrase]` with `Phrase(pcm: bytes, start: float, end: float)`, no third-party packages.
+- `vad.phrases(audio, rate, max_seconds=7.0, min_silence=0.45, short_silence=None)` yields `Phrase(pcm, start, end)`. Local waits for a longer pause after less than two seconds of speech.
 - `ws.py` (cloud) offers a small asyncio WebSocket client: TLS verified, `connect(url, headers) `, `send(str)`, async iteration over text messages, `close()`, `HandshakeError(status, body)`. `http.py` (cloud) offers `async def post(...)` with timeout and size limits.
 - Test servers: `PARLEY_OPENAI_BASE` and `PARLEY_GOOGLE_BASE` override the API base, and are accepted only when the host is loopback.
 

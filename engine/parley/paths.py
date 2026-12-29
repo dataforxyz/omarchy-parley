@@ -64,10 +64,14 @@ def sessions_dir() -> Path:
     return data_dir() / "sessions"
 
 
-def session_dir(session_id: str) -> Path:
-    if not SESSION_ID.fullmatch(session_id):
+def session_id(value: str) -> str:
+    if not SESSION_ID.fullmatch(value):
         raise ValueError("invalid session id")
-    return sessions_dir() / session_id
+    return value
+
+
+def session_dir(value: str) -> Path:
+    return sessions_dir() / session_id(value)
 
 
 def runtime_dir() -> Path:

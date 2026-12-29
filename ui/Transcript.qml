@@ -168,6 +168,8 @@ QtObject {
       if (e.mic === true) speakers = true
     } else if (e.type === "audio" && e.track === "them") {
       audio = true
+    } else if (e.type === "error" && (e.code === "missed" || e.code === "overloaded")) {
+      incomplete = true
     } else if (e.type === "error" && (e.code === "audio-not-saved" || e.code === "transcript-not-saved")) {
       if (e.code === "audio-not-saved") audioFailed = true
       else textFailed = true
@@ -175,7 +177,7 @@ QtObject {
       saved = false
     } else if (e.type === "session.ended") {
       if (e.saved === false) saved = false
-      incomplete = e.complete === false
+      if (e.complete === false) incomplete = true
     } else if (e.type === "insight" && typeof e.text === "string" && e.text.length <= 4096) {
       if (notes.count >= 200) notes.remove(0)
       notes.append({words: e.text})

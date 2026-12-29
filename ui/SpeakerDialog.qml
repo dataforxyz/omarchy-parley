@@ -47,6 +47,7 @@ Popup {
       visible: !dialog.models.ready || dialog.models.checking || dialog.models.failed
       models: dialog.models
       missing: true
+      onVisibleChanged: if (!visible && dialog.opened && dialog.models.ready) count.forceActiveFocus()
     }
     RowLayout {
       Label {

@@ -20,7 +20,8 @@ FocusScope {
     if (micChange) return micChange
     const key = service.notice
     if (key) return tr.t(key)
-    return service.changingEngine ? tr.t("switching").arg(provider(engine)) : ""
+    if (service.changingEngine) return tr.t("switching").arg(provider(engine))
+    return (reading ? service.archive.incomplete : captioning && service.live.incomplete) ? tr.t("incomplete") : ""
   }
   readonly property bool canConfigure: !service.busy || (service.active && service.confirmed && !service.stopping)
   readonly property bool recording: service.savingAudio && service.active
@@ -131,7 +132,7 @@ FocusScope {
     else setup = true
   }
   function back() {
-    if (browsing && sessions.removing) sessions.removing = ""
+    if (browsing && sessions.removing) sessions.cancelDelete()
     else if (reading) history()
     else if (browsing) goLive()
     else if (setup && settings.setupDone) setup = false
@@ -147,13 +148,22 @@ FocusScope {
       }
     }
   }
-  // Ctrl+Space must stop even with a button focused or a modal list open.
-  // Limit the shell-wide shortcut to our active window.
-  Shortcut {
-    sequence: "Ctrl+Space"
+  // Keep stop and close available through modal dialogs, only in our active window.
+  component WindowKey: Shortcut {
     context: Qt.ApplicationShortcut
     enabled: workspace.Window.active
     autoRepeat: false
+  }
+  WindowKey { sequence: "Ctrl+W"; onActivated: workspace.dismiss() }
+  WindowKey {
+    sequence: "F1"
+    onActivated: {
+      if (help.opened) help.close()
+      else if (!picker.opened && !identify.opened && !names.opened) help.open()
+    }
+  }
+  WindowKey {
+    sequence: "Ctrl+Space"
     onActivated: {
       picker.close()
       help.close()
@@ -164,10 +174,8 @@ FocusScope {
     const ctrl = event.modifiers & Qt.ControlModifier
     event.accepted = true
     if (event.key === Qt.Key_Escape) back()
-    else if (event.key === Qt.Key_F1) showHelp()
     else if (ctrl && event.key === Qt.Key_H && !setup) browsing ? goLive() : history()
-    else if (ctrl && event.key === Qt.Key_W) dismiss()
-    else if (ctrl && event.key === Qt.Key_M && canConfigure && !setup && captioning) service.change({mic: !settings.mic})
+    else if (ctrl && event.key === Qt.Key_M && canConfigure && captioning) service.change({mic: !settings.mic})
     else if (ctrl && event.key === Qt.Key_I && !setup && captioning) service.change({insights: !settings.insights})
     else if (ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) live.zoom(1)
     else if (ctrl && event.key === Qt.Key_Minus) live.zoom(-1)
@@ -182,9 +190,11 @@ FocusScope {
     readonly property bool retry: ["save", "load"].includes(problem)
     visible: storage ? !!workspace.warningBook : !!problem
     Layout.fillWidth: true
-    Layout.margins: Style.space(6)
+    Layout.margins: Style.space(workspace.tiny ? 2 : 6)
+    Layout.leftMargin: Style.space(10)
     Label {
       Layout.fillWidth: true
+      font.pixelSize: workspace.tiny ? Style.font.bodySmall : Style.font.body
       text: alert.storage ? workspace.storageText : workspace.errorText
       wrapMode: Text.Wrap
       color: workspace.urgent
@@ -268,7 +278,8 @@ FocusScope {
         }
         RowLayout {
           enabled: workspace.canConfigure
-          visible: workspace.captioning
+          visible: workspace.captioning && !(workspace.height < Style.space(340) && workspace.compact &&
+              workspace.warningBook && workspace.service.problem)
           Layout.row: workspace.compact ? 1 : 0
           Layout.column: workspace.compact ? 0 : 1
           Layout.columnSpan: workspace.compact ? 2 : 1
@@ -462,6 +473,7 @@ FocusScope {
           iconText: workspace.tiny ? "󰌵" : ""
           checkable: true
           selected: workspace.settings.insights
+          Accessible.name: workspace.tr.t("insights")
           hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")
           visible: workspace.captioning
           onClicked: workspace.service.change({insights: !workspace.settings.insights})

@@ -116,7 +116,7 @@ class Local:
 
         async def collect(deadline):
             try:
-                async for phrase in phrases(audio, self.info.rate, max_seconds=4.2, min_silence=0.28):
+                async for phrase in phrases(audio, self.info.rate, max_seconds=4.2, min_silence=0.28, short_silence=0.5):
                     if queue.full():
                         queue.get_nowait()
                         out.warning("overloaded", "Skipped older audio to catch up.")

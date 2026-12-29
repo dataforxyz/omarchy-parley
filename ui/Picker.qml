@@ -1,9 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui as Ui
 
 Popup {
   id: popup
@@ -84,20 +82,14 @@ Popup {
       text: popup.tr.t("noMatches")
       horizontalAlignment: Text.AlignHCenter
     }
-    ListView {
+    ScrollList {
       id: list
       anchors.fill: parent
       anchors.topMargin: popup.fieldHeight
       model: popup.items
-      clip: true
-      activeFocusOnTab: true
-      keyNavigationEnabled: true
-      highlightMoveDuration: 0
       Keys.onReturnPressed: popup.pick(currentIndex)
       Keys.onEnterPressed: popup.pick(currentIndex)
       Keys.onSpacePressed: popup.pick(currentIndex)
-      Ui.WheelScroll { flickable: list }
-      Controls.ScrollBar.vertical: ScrollHandle {}
       delegate: Rectangle {
         id: row
         required property var modelData

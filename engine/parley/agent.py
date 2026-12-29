@@ -613,13 +613,6 @@ def _positive(value):
     return count
 
 
-def _session(value):
-    try:
-        return paths.session_dir(value).name
-    except ValueError:
-        raise argparse.ArgumentTypeError("invalid session id") from None
-
-
 def add_commands(subparsers):
     def command(name, handler, help_text, read=False):
         parser = subparsers.add_parser(name, help=help_text)
@@ -633,7 +626,7 @@ def add_commands(subparsers):
     window.add_argument("--seconds", type=_positive, help=f"window in seconds (default {WINDOW})")
     window.add_argument("--lines", type=_positive, help="last N segments")
     stream = command("follow", _follow, "follow one live or upcoming session", read=True)
-    stream.add_argument("--session", type=_session, help="replay this session and follow if live")
+    stream.add_argument("--session", type=paths.session_id, help="replay this session and follow if live")
     post = command("insight", insight, "post a short insight in Parley")
     post.add_argument("text", help="use - to read one line from stdin privately")
     post.add_argument("--from", dest="name", default="Agent")

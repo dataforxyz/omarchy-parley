@@ -82,6 +82,7 @@ ShellRoot {
           if (command[0] === "{") backend.receive(command)
           if (command === "clearCopy") Quickshell.clipboardText = "Cleared"
           if (command === "again") panel.open('{"action":"start"}')
+          if (command === "open") panel.open("{}")
           if (command === "update") probe.update()
           client.write((command === "tools" ? probe.tools() : probe.read()) + "\n")
           client.flush()

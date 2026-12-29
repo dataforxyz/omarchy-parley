@@ -1,9 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui as Ui
 
 ColumnLayout {
   id: history
@@ -15,7 +13,11 @@ ColumnLayout {
   readonly property var current: service.sessions[list.currentIndex]
   onVisibleChanged: if (!visible) delay.stop()
   function open(row) {
-    if (row && row.id !== removing && !delay.running && !service.fetching) service.readSession(row.id)
+    if (row && !removing && !delay.running && !service.fetching) service.readSession(row.id)
+  }
+  function cancelDelete() {
+    removing = ""
+    list.forceActiveFocus()
   }
   function refresh() {
     removing = ""
@@ -49,19 +51,15 @@ ColumnLayout {
       }
     }
   }
-  ListView {
+  ScrollList {
     id: list
     Layout.fillWidth: true
     Layout.fillHeight: true
     model: history.service.sessions
-    clip: true
-    activeFocusOnTab: true
-    keyNavigationEnabled: true
-    highlightMoveDuration: 0
+    keyNavigationEnabled: !history.removing
+    stepHeight: Style.space(64)
     Keys.onReturnPressed: history.open(history.current)
-    Keys.onDeletePressed: if (currentItem && currentItem.canDelete) history.removing = currentItem.modelData.id
-    Ui.WheelScroll { flickable: list; stepHeight: Style.space(58) }
-    Controls.ScrollBar.vertical: ScrollHandle {}
+    Keys.onDeletePressed: if (!history.removing && currentItem && currentItem.canDelete) history.removing = currentItem.modelData.id
     Label {
       anchors.centerIn: parent
       visible: !list.count
@@ -75,7 +73,8 @@ ColumnLayout {
       readonly property bool canDelete: !modelData.live && !(history.service.active && history.service.sessionId === modelData.id)
       Accessible.role: Accessible.ListItem
       readonly property string preview: modelData.preview.slice(0, 300).replace(/\s+/g, " ")
-      Accessible.name: history.desk.date(modelData.t) + " · " + preview
+      readonly property string date: history.desk.date(modelData.t)
+      Accessible.name: date + " · " + preview
       Accessible.onPressAction: history.open(modelData)
       width: list.width
       height: Style.space(64)
@@ -86,7 +85,7 @@ ColumnLayout {
         id: area
         anchors.fill: parent
         hoverEnabled: true
-        enabled: !entry.confirm
+        enabled: !history.removing
         cursorShape: Qt.PointingHandCursor
         onClicked: history.open(entry.modelData)
       }
@@ -98,13 +97,13 @@ ColumnLayout {
           spacing: Style.spacing.sm
           Label {
             width: parent.width
-            text: entry.confirm ? history.tr.t("confirmDelete") : history.desk.date(entry.modelData.t)
+            text: entry.date
             font.bold: true
             color: entry.confirm ? history.desk.urgent : history.desk.accent
           }
           Label {
             width: parent.width
-            text: entry.preview
+            text: entry.confirm ? history.tr.t("confirmDelete") : entry.preview
             font.pixelSize: Style.font.subtitle
           }
         }
@@ -114,7 +113,11 @@ ColumnLayout {
           opacity: 0.88
         }
         Tool {
-          visible: entry.canDelete
+          id: remove
+          visible: entry.canDelete && (!history.removing || entry.confirm)
+          activeFocusOnTab: entry.ListView.isCurrentItem
+          Accessible.name: hint + " · " + entry.date
+          KeyNavigation.tab: entry.confirm ? cancel : null
           label: entry.confirm ? history.tr.t("delete") : ""
           iconText: "󰆴"
           hint: history.tr.t("delete")
@@ -122,14 +125,20 @@ ColumnLayout {
           onClicked: {
             if (entry.confirm) {
               history.service.removeSession(entry.modelData.id, query.text)
-              history.removing = ""
-            } else history.removing = entry.modelData.id
+              history.cancelDelete()
+            } else {
+              list.currentIndex = entry.index
+              history.removing = entry.modelData.id
+            }
           }
         }
         Tool {
+          id: cancel
           visible: entry.confirm
+          onVisibleChanged: if (visible) forceActiveFocus()
+          KeyNavigation.tab: remove
           label: history.tr.t("cancel")
-          onClicked: history.removing = ""
+          onClicked: history.cancelDelete()
         }
       }
     }

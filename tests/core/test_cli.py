@@ -70,9 +70,11 @@ class Cli(PrivateHome, unittest.TestCase):
         self.cli(CLI, "settings", "set", "mic=true", "target=es", "--json")
         self.assertTrue(json.loads(self.cli(CLI, "settings", "--json", "get", "mic").stdout))
         self.cli(CLI, "settings", "get", "unknown", "--json", code=3)
-        self.cli(CLI, "sessions", "delete", "../", code=2)
         self.assertEqual(json.loads(self.cli(CLI, "sessions", "list", "--json").stdout), [])
         self.cli(CLI, "sessions", "search", "missing", code=3)
+        journal, transcript, _ = self.journal()
+        self.cli(CLI, "sessions", "delete", journal.id, "../", code=2)
+        self.assertTrue(transcript.exists())
         self.assertEqual(json.loads(self.cli(CLI, "status", "--json", code=3).stdout),
                          {"ok": False, "code": "not-running"})
 

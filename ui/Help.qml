@@ -1,9 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui as Ui
 
 Popup {
   id: help
@@ -22,38 +20,35 @@ Popup {
     LayoutMirroring.enabled: Commons.I18n.rightToLeft
     LayoutMirroring.childrenInherit: true
     RowLayout {
-      Tool {
-        label: help.tr.t("guide")
-        selected: !help.shortcuts
-        onClicked: help.shortcuts = false
-      }
-      Tool {
-        label: help.tr.t("shortcuts")
-        selected: help.shortcuts
-        onClicked: help.shortcuts = true
+      Repeater {
+        model: ["guide", "shortcuts"]
+        Tool {
+          required property string modelData
+          required property int index
+          label: help.tr.t(modelData)
+          Accessible.role: Accessible.PageTab
+          Accessible.selected: selected
+          selected: help.shortcuts === (index === 1)
+          onClicked: help.shortcuts = index === 1
+        }
       }
       Item { Layout.fillWidth: true }
       Tool { iconText: "󰅖"; hint: help.tr.t("closeHelp"); onClicked: help.close() }
     }
     Rule { Layout.fillWidth: true }
-    ListView {
+    ScrollList {
       id: list
       Layout.fillWidth: true
       Layout.fillHeight: true
       Layout.preferredHeight: contentHeight
       Layout.minimumHeight: 0
-      activeFocusOnTab: true
-      clip: true
       spacing: Style.space(help.shortcuts ? 8 : 14)
-      boundsBehavior: Flickable.StopAtBounds
-      Ui.WheelScroll { flickable: list }
-      Controls.ScrollBar.vertical: ScrollHandle { id: bar }
       Keys.onPressed: event => {
         const key = Util.readingKey(event)
         event.accepted = true
         if (key === Qt.Key_Left || key === Qt.Key_Right) help.shortcuts = key === Qt.Key_Right
-        else if (key === Qt.Key_PageDown) bar.increase()
-        else if (key === Qt.Key_PageUp) bar.decrease()
+        else if (key === Qt.Key_PageDown) list.scrollBar.increase()
+        else if (key === Qt.Key_PageUp) list.scrollBar.decrease()
         else if (key === Qt.Key_Home) list.positionViewAtBeginning()
         else if (key === Qt.Key_End) list.positionViewAtEnd()
         else event.accepted = false
@@ -67,7 +62,7 @@ Popup {
            ["history", "guide.save"], ["insights", "guide.agent"]]
       delegate: GridLayout {
         required property var modelData
-        width: list.width - (bar.visible ? bar.width : 0)
+        width: list.width - (list.scrollBar.visible ? list.scrollBar.width : 0)
         columns: help.shortcuts ? 2 : 1
         rowSpacing: Style.space(3)
         Label {

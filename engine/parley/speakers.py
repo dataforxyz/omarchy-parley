@@ -1,6 +1,5 @@
 """Private, post-call speaker identification. No transcript or audio leaves the machine."""
 
-import argparse
 import fcntl
 import json
 import math
@@ -248,15 +247,9 @@ def _run(args):
     return 1
 
 
-def _session_id(value):
-    if not paths.SESSION_ID.fullmatch(value):
-        raise argparse.ArgumentTypeError("Invalid session ID")
-    return value
-
-
 def add_commands(subparsers):
     parser = subparsers.add_parser("speakers", help="Identify speakers in a saved recording")
-    parser.add_argument("id", type=_session_id)
+    parser.add_argument("id", type=paths.session_id)
     parser.add_argument("--json", action="store_true")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--show", action="store_true")
