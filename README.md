@@ -12,7 +12,7 @@ omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 
 1. Click **Parley** on the bar. Choose **Local** and **Download** for offline captions without an account, or choose a cloud engine and paste an [OpenAI key](https://platform.openai.com/api-keys) or [Google key](https://aistudio.google.com/apikey).
 2. Choose **Transcribe** for captions alone or **Translate** for both languages. For example, to read a Spanish call in English, set **Translate to** to **English**. Both Live engines detect the spoken language automatically when translating.
-3. Get everyone’s permission, then choose **Start listening**. Wait for **Listening** before playing the call. The microphone starts off. Turn it on to include your voice as a separate **Me** track.
+3. Get everyone’s permission, then choose **Start listening**. Wait for **Listening** before playing the call. The microphone is off on first use. Turn it on to include your voice as a separate **Me** track.
 4. Click **Stop** or close the window to stop capture. After setup, right-click the bar icon to start or stop.
 
 **Help · F1** includes a quick guide and keyboard shortcuts. If nothing appears, check that your call is playing through the default sound output. After a silence, Parley waits for speech. If it skips words, try turning off the microphone or switching to **Transcribe**. Confirm important names, dates and amounts with the speaker.
@@ -30,7 +30,7 @@ These are estimated USD prices per hour of audio for **one track**. Adding the m
 
 ## Read and revisit a call
 
-- **Ctrl+Space** starts or stops listening. **Ctrl+M** toggles the microphone. Confirmed choices in the window carry over to the next call.
+- **Ctrl+Space** starts or stops listening. **Ctrl+M** toggles the microphone. Parley remembers your microphone choice for the next call.
 - Drag the divider, hide a pane or choose a stacked layout. **Ctrl++** and **Ctrl+−** change text size. **Ctrl+0** resets the text size and divider.
 - Scroll up to read at your own pace. Choose **Back to live** to catch up. Select text and use **Ctrl+C**, or click the copy icon for a whole pane.
 - **Ctrl+H** opens History. Search, open, copy or delete a saved session. **Esc** clears a selection or goes back. **Ctrl+W** closes Parley and stops capture.
@@ -39,7 +39,9 @@ These are estimated USD prices per hour of audio for **one track**. Adding the m
 
 Parley runs inside the Omarchy shell with your user permissions. It has no telemetry. The footer shows where audio goes. **Local** stays offline after setup. Cloud engines send audio to the selected provider. Google may use free-tier content to improve its products. Keys are stored in the system keyring.
 
-Transcripts save automatically under `~/.local/share/parley/sessions`. Files are private to your account and stored as plain text. **Save audio** in Setup is off by default. Get consent before recording. Each track adds about 115 MB per hour. To label voices after a call, open a recording in History and choose [Identify speakers](docs/speakers.md). Deleting a session also deletes its recordings, labels and saved insights.
+Transcripts save automatically as plain text under `~/.local/share/parley/sessions`. Files are private to your account. Deleting a session in History also deletes its recordings, labels and saved insights.
+
+**Save audio** is off by default. Get consent before turning it on in Setup. **It stays on for future calls until you turn it off.** Each track adds about 115 MB per hour. If no captions appear, the recording is discarded when you stop. To label voices after a call, open a recording in History and choose [Identify speakers](docs/speakers.md).
 
 ### Ask an agent for help
 
