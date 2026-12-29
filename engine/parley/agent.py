@@ -209,14 +209,18 @@ def _order(row):
     return row["start"], row.get("seg", 0)
 
 
+def _gap(event):
+    return dict(type="warning", code="missed", t=event["t"], start=event["t"])
+
+
 def _record(event, speakers):
     kind = event.get("type")
     if kind == "segment":
         return _segment(event, speakers)
-    if ((kind == "error" and event.get("code") in ("missed", "overloaded"))
+    if ((kind == "error" and event.get("code") in ("missed", "overloaded", "transcript-not-saved"))
             or (kind == "session.ended" and event.get("complete") is False)):
         if _timestamp(event.get("t")):
-            return dict(type="warning", code="missed", t=event["t"], start=event["t"])
+            return _gap(event)
 
 
 def _line(row):
@@ -243,7 +247,7 @@ def _tail(seconds=None, lines=None):
     now = time.time()
     cutoff = now - (seconds or WINDOW) if status and not lines else None
     latest = None
-    missed_at = None
+    missed_at = now if status.get("saving") is False else None
     rows = []
     for candidate in [sid] if status else _ids():
         stream = _open(candidate)
@@ -251,8 +255,11 @@ def _tail(seconds=None, lines=None):
             continue
         with stream:
             speakers = _speakers(candidate)
-            for event in _recent(stream):
+            for newest, event in enumerate(_recent(stream)):
                 row = _record(event, speakers)
+                if (not newest and not status and event.get("type") != "session.ended"
+                        and _timestamp(event.get("t"))):
+                    missed_at = event["t"]  # a crash or a full disk cut it short
                 if not row:
                     continue
                 if row["type"] == "warning":
@@ -327,12 +334,15 @@ def _new_events(stream):
         yield _event(line)
 
 
-def _replay(stream, speakers, query=""):
+def _replay(stream, speakers, query="", live=False):
     rows = []
+    event = {}
     for event in _new_events(stream):
         row = _record(event, speakers)
         if row and (not query or row["type"] == "warning" or query in row["text"].casefold()):
             rows.append(row)
+    if not live and event.get("type") != "session.ended" and _timestamp(event.get("t")):
+        rows.append(_gap(event))  # a crash or a full disk cut it short
     return sorted(rows, key=_order)
 
 
@@ -489,11 +499,15 @@ TOOLS = [
 def _matches(query):
     results = []
     remaining = 20
+    try:
+        live = _status().get("id")
+    except (OSError, ValueError):
+        live = None  # saved calls stay searchable
     for sid in _ids():
         stream = _open(sid)
         if stream:
             with stream:
-                rows = _replay(stream, _speakers(sid), query)
+                rows = _replay(stream, _speakers(sid), query, sid == live)
             hits = [row for row in rows if row["type"] == "segment"][-remaining:]
             if hits and any(row["type"] == "warning" for row in rows):
                 results.append(f"{sid} {MISSED}")

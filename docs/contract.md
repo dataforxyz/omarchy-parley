@@ -60,7 +60,7 @@ Error `code` values (the UI translates these; `detail` is only extra): `no-key`,
 
 `{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts only the streams it affects, inside the same session: changing `mic` alone leaves the `them` track running). `configure` also takes `"insights":bool`, which applies at once and restarts nothing. A change that cannot work (no key, not set up, unsupported language) is refused: a non-fatal `error`, then a `config` event with the settings still in use, and captions carry on. `"mic":false` stops the recorder at once, before anything else in progress, and the `config` event confirms it; a pending change never brings it back. A replacement for a running stream starts recording before the old one stops, cut at one moment so that nothing is lost or repeated, and the old one drains meanwhile. `source` restarts nothing when the mode is not in the engine's `source_modes`. `configure` affects the live session only; the caller saves the setting separately, `{"cmd":"insight","text":…,"from":…}`.
 
-The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, settings in use, `usage`, and current `partials`.
+The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, `saving` (false once an event could not be written to disk), settings in use, `usage`, and current `partials`.
 
 ## Settings
 

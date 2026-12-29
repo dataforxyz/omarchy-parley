@@ -106,6 +106,20 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(localsetup.ready())
         self.assertEqual(self.fetch.call_count, 2)
 
+    def test_setup_again_repairs_damage_of_the_same_size(self):
+        self.run_cli("--yes")
+        downloads = self.fetch.call_count
+        self.run_cli("--yes")
+        self.assertEqual(self.fetch.call_count, downloads)
+        for path in (self.models / "small/model.bin", self.runtime / "lib/yaml/__init__.py"):
+            sound = path.read_bytes()
+            path.write_bytes(bytes(len(sound)))
+            self.assertTrue(localsetup.ready())  # the quick check cannot see it
+            self.run_cli("--yes")
+            self.assertEqual(path.read_bytes(), sound)
+            self.assertEqual(self.fetch.call_count, downloads + 1)
+            downloads += 1
+
     def test_hash_and_size_failures(self):
         for bad in (b"broken", b"short", b"too long"):
             with self.subTest(bad=bad):

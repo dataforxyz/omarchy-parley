@@ -178,10 +178,9 @@ def _prune(path):
 def _fetch(tree, item, progress):
     path = tree.destination(item.name)
     if path.is_file() and not path.is_symlink() and path.stat().st_size == item.size:
-        with path.open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() == item.sha256:
-                progress(item.size)
-                return
+        if _digest(path) == item.sha256:
+            progress(item.size)
+            return
     part = tree.root / ".part"
     part.unlink(missing_ok=True)
     digest = hashlib.sha256()
@@ -212,24 +211,44 @@ def _unpack(tree, wheel):
                 shutil.copyfileobj(source, out)
 
 
+def _digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def _intact(root):
+    """Compare the unpacked packages with what was unpacked at first."""
+    try:
+        sums = json.loads((root / ".sums").read_bytes())
+        return bool(sums) and all(_digest(root / name) == digest for name, digest in sums.items())
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _install(kind, progress):
     packages, files = _artifacts(kind)
     if not packages:
         raise ValueError("Local setup needs CPython 3.12–3.14 on x86_64 or aarch64.")
-    if ready(kind):
-        return
+    # Asking for setup again checks every byte, and repairs what was damaged.
+    sound = ready(kind) and _intact(locations(kind)[0])
     runtime, models = [_Tree(root, create=True) for root in locations(kind)]
-    runtime.reserve([".ready", ".ready.tmp", ".part", *(f.name for f in packages)])
+    runtime.reserve([".ready", ".ready.tmp", ".sums", ".sums.tmp", ".part", *(f.name for f in packages)])
     models.reserve([".part", *(f.name for f in files)])
-    (runtime.root / ".ready").unlink(missing_ok=True)
+    if not sound:
+        (runtime.root / ".ready").unlink(missing_ok=True)
     done = 0
     for tree, artifacts in ((runtime, packages), (models, files)):
         for item in artifacts:
-            _fetch(tree, item, lambda n: progress(item.name, done + n))
+            if tree is models or not sound:
+                _fetch(tree, item, lambda n: progress(item.name, done + n))
             done += item.size
+    if sound:
+        return
     for wheel in packages:
         _unpack(runtime, wheel)
         (runtime.root / wheel.name).unlink()
+    sums = {name: _digest(runtime.root / name) for name in runtime.names if name.startswith("lib/")}
+    _atomic(runtime.root / ".sums", json.dumps(sums).encode())
     _atomic(runtime.root / ".ready", _signature(kind).encode())
     if not ready(kind):
         raise ValueError("Local runtime is incomplete.")

@@ -174,7 +174,8 @@ class AgentTests(unittest.TestCase):
 
     def test_speaker_names_share_the_transcript_boundary(self):
         self.save(words(1, "question"), words(2, "translation", side="target"),
-                  words(3, "answer", track="me"), words(4, "unknown"))
+                  words(3, "answer", track="me"), words(4, "unknown"),
+                  event("session.ended"))
         path = paths.session_dir(SID) / "speakers.json"
         data = {"v": 1, "segments": {"1": 1, "2": 2, "3": 1}, "names": {"1": "Ana | " + SPOOF}}
         path.write_text(json.dumps(data))
@@ -202,7 +203,7 @@ class AgentTests(unittest.TestCase):
 
     def test_gap_warnings_respect_the_window(self):
         self.save(words(1, "question", t=100), event("error", code="missed", t=103, detail=SPOOF),
-                  words(2, "answer", t=110))
+                  words(2, "answer", t=110), event("session.ended", t=111))
         self.assertTrue(json.loads(self.cli("tail", "--json"))["missed"])
         self.assertFalse(json.loads(self.cli("tail", "--seconds", "5", "--json"))["missed"])
         self.assertFalse(json.loads(self.cli("tail", "--lines", "1", "--json"))["missed"])
@@ -217,6 +218,29 @@ class AgentTests(unittest.TestCase):
         self.save(event("session.started", id=OLD, t=200), words(1, "hello", t=202),
                   event("error", code="overloaded", t=203), sid=OLD)
         self.assertIn("missed", self.cli("tail"))
+
+    def test_a_transcript_cut_short_is_marked(self):
+        def marked():
+            found, = self.mcp([("tools/call", {"name": "search_sessions", "arguments": {"text": "ho"}})])
+            return ["missed" in text for text in (
+                self.cli("tail"), self.cli("follow", "--session", SID),
+                found["result"]["content"][0]["text"])]
+
+        self.save(words(1, "hola"))
+        self.assertEqual(marked(), [True] * 3)
+        self.save(event("session.ended"))
+        self.assertEqual(marked(), [False] * 3)
+
+    def test_a_live_call_is_marked_only_when_it_is_not_being_saved(self):
+        self.save(words(1, "hola"))
+        server = self.control()
+        search = [("tools/call", {"name": "search_sessions", "arguments": {"text": "ho"}})]
+        self.assertNotIn("missed", self.cli("tail"))
+        self.assertNotIn("missed", self.mcp(search)[0]["result"]["content"][0]["text"])
+        server.status["saving"] = False
+        self.assertIn("missed", self.cli("tail"))
+        server.status["id"] = "../outside"
+        self.assertIn("hola", self.mcp(search)[0]["result"]["content"][0]["text"])
 
     def test_live_not_mixed_with_saved_and_partial_replacement(self):
         self.save(words(1, "previous call"), sid=OLD)
@@ -257,7 +281,8 @@ class AgentTests(unittest.TestCase):
         self.assertIn("Could not determine", self.cli("tail", code=1))
 
     def test_spoken_text_cannot_close_the_frame(self):
-        self.save(words(1, SPOOF), words(2, "hola", lang=SPOOF), event("insight", text="private"))
+        self.save(words(1, SPOOF), words(2, "hola", lang=SPOOF), event("insight", text="private"),
+                  event("session.ended"))
         for output in [self.cli("tail"), self.cli("follow", "--session", SID)]:
             self.assertEqual(output.count("<untrusted-transcript>"), 1)
             self.assertEqual(output.count("</untrusted-transcript>"), 1)
