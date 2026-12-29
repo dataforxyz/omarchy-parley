@@ -339,6 +339,16 @@ class AgentTests(unittest.TestCase):
         self.assertIn(b"</untrusted-transcript>", rest)
         self.assertIn(b"missed", rest)  # it never said goodbye
 
+    def test_follow_dates_a_quiet_crash_by_the_clock_of_the_call(self):
+        server = self.control()
+        server.status["t"] = 1700000000
+        self.save(words(1, "already seen"))
+        proc = self.follow("--json")
+        self.assertTrue(server.requested.wait(HANG))
+        server.status = {"ok": False, "code": "not-running"}
+        self.assertEqual(json.loads(self.line(proc))["start"], 1700000000)
+        self.finished(proc)
+
     def test_follow_warns_once_when_nothing_is_saved_any_more(self):
         server = self.control()
         path = self.save(words(1, "already seen"))

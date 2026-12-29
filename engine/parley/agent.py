@@ -361,12 +361,14 @@ def _stream(args):
     # A closed reader wakes poll even while there is no audio or no session.
     pipe = select.poll()
     pipe.register(sys.stdout, 0)
-    live = _status().get("id")
+    status = _status()
+    live = status.get("id")
     sid = args.session or live
     while not sid:
         if pipe.poll(750):
             return 0
-        sid = _status().get("id")
+        status = _status()
+        sid = status.get("id")
     stream = _open(sid)
     if args.session and sid != live and stream is None:
         print("Session not found.", file=sys.stderr)
@@ -387,7 +389,8 @@ def _stream(args):
     done = bool(args.session and sid != live)
     ended = done  # a saved call already reports its own missing end
     warned = False
-    seen = 0  # the call's own time, which need not match this computer's clock now
+    # The call's own time, which need not match this computer's clock now.
+    seen = status["t"] if _timestamp(status.get("t")) else 0
     check = time.monotonic() + 1
     try:
         speakers = _speakers(sid)
@@ -422,10 +425,11 @@ def _stream(args):
             if time.monotonic() >= check:
                 status = _status()
                 done = status.get("id") != sid
+                if not done and _timestamp(status.get("t")):
+                    seen = status["t"]
                 if not done and status.get("saving") is False and not warned:
                     warned = True
-                    seen = status["t"] if _timestamp(status.get("t")) else seen or time.time()
-                    emit(_gap({"t": seen}))
+                    emit(_gap({"t": seen or time.time()}))
                 check = time.monotonic() + 1
                 continue  # One last drain if the engine went away.
             if pipe.poll(200):

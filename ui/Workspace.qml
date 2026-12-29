@@ -143,12 +143,18 @@ FocusScope {
       }
     }
   }
+  // Not in the handler below: a focused button would take the Space first,
+  // and could switch the microphone back on instead of stopping.
+  Shortcut {
+    sequence: "Ctrl+Space"
+    autoRepeat: false
+    onActivated: workspace.toggle()
+  }
   Keys.onPressed: event => {
     const ctrl = event.modifiers & Qt.ControlModifier
     event.accepted = true
     if (event.key === Qt.Key_Escape) back()
     else if (event.key === Qt.Key_F1) help.open()
-    else if (ctrl && event.key === Qt.Key_Space && !event.isAutoRepeat) toggle()
     else if (ctrl && event.key === Qt.Key_H && !setup) history()
     else if (ctrl && event.key === Qt.Key_W) dismiss()
     else if (ctrl && event.key === Qt.Key_M && canConfigure && !setup && page === "live") service.change({mic: !settings.mic})

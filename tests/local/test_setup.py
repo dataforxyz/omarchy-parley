@@ -133,14 +133,14 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), sound)
 
     def test_linked_parts_are_refused(self):
-        for part in (self.runtime / "lib", self.runtime / "lib/yaml", self.runtime / "lib/yaml/__init__.py",
+        for part in (self.runtime / "lib", self.runtime / "lib/yaml", self.runtime / "lib/sherpa_onnx", self.runtime / "lib/yaml/__init__.py",
                      self.models / "small", self.models / "small/model.bin"):
             self.run_cli("--yes")
             moved = part.with_name("moved")
             part.rename(moved)
             part.symlink_to(moved)
             self.assertFalse(localsetup.ready())
-            if part.name in ("lib", "yaml", "small"):
+            if part.name in ("lib", "yaml", "sherpa_onnx", "small"):
                 self.run_cli("--yes", code=1)
             part.unlink()
             moved.rename(part)

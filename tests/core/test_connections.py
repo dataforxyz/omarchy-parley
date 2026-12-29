@@ -171,6 +171,40 @@ class Switches(Scripted):
             await self.switched(engine)
             self.assertEqual(self.session.complete, complete)
 
+    async def test_late_refusal_leaves_a_newer_choice_alone(self):
+        self.greet = False
+        self.first.info = replace(self.first.info, modes=("translate",))
+
+        async def missing(provider):
+            self.lookup.set()
+            await self.unlock.wait()
+            return "missing", None
+
+        with patch.object(keys, "lookup", missing):
+            self.change(engine="next", request=1)
+            await self.until(self.lookup.is_set)
+            self.change(engine="openai-live", target="fr", request=2)
+            self.unlock.set()
+            await self.until(lambda: self.session.current["target"] == "fr")
+            self.assertFalse(any(e["type"] == "error" for e in self.log))
+            self.assertEqual([(e["engine"], e["request"]) for e in self.log if e["type"] == "config"],
+                             [("openai-live", 2)])
+            self.change(engine="next", request=3)
+            await self.until(lambda: self.log[-1].get("request") == 3)
+        self.assertEqual([e["code"] for e in self.log if e["type"] == "error"], ["no-key"])
+        self.assertEqual(self.log[-1]["engine"], "openai-live")
+
+    async def test_silence_waiting_for_a_retry_is_not_missed_speech(self):
+        self.first.calls[0].fail = True
+        self.send(0)
+        await self.until(lambda: self.session.state == "reconnecting")
+        self.session.complete = True  # only what happens from here on
+        for _ in range(3):
+            self.send(10)
+        self.session.stop()
+        await self.task
+        self.assertTrue(self.log[-1]["complete"])
+
     async def test_same_provider_keeps_the_recorder(self):
         self.next.info = replace(self.next.info, provider="openai-live")
         capture = self.session.tracks["them"].capture

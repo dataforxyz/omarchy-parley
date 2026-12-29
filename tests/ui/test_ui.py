@@ -287,6 +287,58 @@ class Window(unittest.TestCase):
             sets = [a for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"] for a in c["args"][2:]]
             self.assertEqual({a.split("=")[0] for a in sets}, {"engine"})  # never the language or mode
 
+    def test_old_refusal_leaves_a_newer_choice_alone(self):
+        ident = "2026-06-24_090000"
+        with display("empty") as d:
+            (d.work / "installed").touch()
+            d.click("Start")
+            d.until(lambda s: s["phase"] == "listening")
+            (d.work / "hold").touch()  # answer by hand
+            for keys in (("Down", "Down"), ("Down",)):
+                d.click("engine")
+                d.keys(*keys, "Return")
+                time.sleep(.3)
+            asked = [c["command"] for c in d.calls() if c.get("command", {}).get("engine")]
+            d.wait(lambda: d.state()["settings"]["engine"] == "local")
+            d.event("error", code="no-key", fatal=False)
+            reply = dict(id=ident, mode="translate", source="es", target="en", mic=False)
+            state = d.event("config", engine="openai-live", request=1, **reply)
+            self.assertEqual(state["settings"]["engine"], "local", asked)
+            state = d.event("config", engine="local", request=2, **reply)
+            self.assertEqual(state["settings"]["engine"], "local")
+            time.sleep(.5)
+            self.assertEqual(json.loads((d.work / "prefs").read_text())["engine"], "local")
+            (d.work / "hold").unlink()
+
+    def test_stop_shortcut_beats_a_focused_button(self):
+        for button in ("Include my microphone as a separate track", "engine"):
+            with self.subTest(button=button), display("empty") as d:
+                d.click("Start")
+                d.until(lambda s: s["phase"] == "listening")
+                d.click(button)
+                if button == "engine":
+                    d.keys("Escape")
+                mic = d.state()["settings"]["mic"]
+                d.keys("space", ctrl=True)
+                state = d.until(lambda s: s["phase"] == "idle")
+                self.assertEqual(state["settings"]["mic"], mic)
+
+    def test_engine_change_keeps_saved_languages_it_supports(self):
+        with display("empty") as d:
+            prefs = d.work / "prefs"
+            prefs.write_text(json.dumps({"engine": "openai-phrases", "source": "es", "target": "fr"}))
+            d.click("Start")
+            d.until(lambda s: s["phase"] == "listening" and s["settings"]["target"] == "fr")
+            d.event("config", id="2026-06-24_090000", engine="google-live", mode="translate",
+                    source="es-ES", target="pt-BR", mic=False)
+            d.click("engine")
+            d.keys("Up", "Up", "Return")
+            d.until(lambda s: s["settings"]["engine"] == "openai-live")
+            d.wait(lambda: json.loads(prefs.read_text())["engine"] == "openai-live")
+            saved = json.loads(prefs.read_text())
+            self.assertEqual((saved["source"], saved["target"]), ("es", "fr"))
+            self.assertEqual(d.state()["settings"]["target"], "fr")
+
     def test_setup_repairs_damaged_settings(self):
         with display("empty") as d:
             (d.work / "damaged").touch()
@@ -578,7 +630,8 @@ class Window(unittest.TestCase):
             d.click("Connect an agent")
             state = d.until(lambda s: s["notice"] == "promptCopied")
             self.assertIn("Follow along", d.clipboard())
-            commands = [row["command"] for row in d.calls() if "command" in row]
+            commands = [{k: v for k, v in row["command"].items() if k != "request"}
+                        for row in d.calls() if "command" in row]
             for key, value in (("source", "fr"), ("mode", "transcribe"), ("mic", True), ("insights", True)):
                 self.assertIn({"cmd": "configure", key: value}, commands)
             d.probe("again")

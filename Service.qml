@@ -20,7 +20,7 @@ Item {
   property bool confirmed: false
   property bool savingAudio: false
   property var pending: ({})
-  property bool configurationRefused: false
+  property int requests: 0
   readonly property var current: confirmed && active ? live.config : settings
   readonly property var receiving: engines.find(item => item.id === current.engine) || null
   readonly property bool changingMic: active && current.mic !== settings.mic
@@ -127,7 +127,7 @@ Item {
     for (const name of Object.keys(allowed)) {
       const list = allowed[name]
       if (!list.length || (list.includes(settings[name]) && list.includes(saved[name]))) continue
-      values[name] = list.includes(settings[name]) ? settings[name] : list[0]
+      values[name] = [saved[name], settings[name]].find(value => list.includes(value)) || list[0]
     }
     change(values)
   }
@@ -145,10 +145,10 @@ Item {
     if (active && !stopping && Object.keys(patch).length) {
       for (const key of Object.keys(patch)) {
         if (key === "insights") continue
-        pending[key] = patch[key]
+        pending[key] = {value: patch[key], request: requests + 1}
         if (!(key in before)) before[key] = saved[key]
       }
-      engineProcess.write(JSON.stringify(Object.assign({cmd: "configure"}, patch)) + "\n")
+      engineProcess.write(JSON.stringify(Object.assign({cmd: "configure", request: ++requests}, patch)) + "\n")
     }
     saved = wanted
     settings = next
@@ -232,7 +232,7 @@ Item {
     savingAudio = false
     pending = ({})
     before = ({})
-    configurationRefused = false
+    requests = 0
     active = true
     starting = false
     ended = false
@@ -322,14 +322,16 @@ Item {
     live.accept(e)
     confirmed = true
     // A mic-only acknowledgement may arrive while the provider change is
-    // still pending (or vice versa). A refusal explicitly confirms a rollback.
+    // still pending (or vice versa). Each reply names the request it answers.
     const current = {}
     const wanted = Object.assign({}, saved)
-    const refused = configurationRefused
-    configurationRefused = false
     for (const k of ["engine", "mode", "source", "target", "mic"]) {
-      if (e.type === "config" && !refused && k in pending && pending[k] !== e[k]) continue
-      if (refused && k in pending && wanted[k] !== before[k]) dirty[k] = wanted[k] = before[k]
+      const mine = pending[k]
+      if (mine && mine.value !== e[k]) {
+        // Not answered yet, or refused. An older refusal says nothing about it.
+        if (!(e.request >= mine.request)) continue
+        if (wanted[k] !== before[k]) dirty[k] = wanted[k] = before[k]
+      }
       delete pending[k]
       delete before[k]
       current[k] = e[k]
@@ -372,8 +374,6 @@ Item {
         live.accept(e)
         break
       }
-      if (!e.fatal && ["no-key", "bad-key", "not-set-up", "unsupported-language"].includes(e.code))
-        configurationRefused = true
       if (["overloaded", "missed"].includes(e.code) && !e.fatal) report(e.code)
       else problem = Data.errorCode(e.code)
       if (e.fatal) phase = "error"

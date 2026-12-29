@@ -89,45 +89,77 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
 
 
 class CaptureClock(unittest.IsolatedAsyncioTestCase):
-    async def times(self, now, slept=None, waited=None):
-        proc = types.SimpleNamespace(stdout=asyncio.StreamReader())
-        proc.stdout.feed_data(bytes(RATE // 10 * 2 * len(now)))
-        proc.stdout.feed_eof()
+    async def record(self, *events, blocks=60):
+        """Record with a reader that is late. Returns when each block was heard, and its stamp.
+
+        Events are (block, kind, seconds): "stall" stops the reader only, "sleep"
+        the whole computer, and "lost" is sound the recorder dropped. Block -1 is
+        a stall before anything was read, and "waiting" one while it was waiting.
+        """
+        size = RATE // 10 * 2
+        time, slept, read = 100.0, 0.0, 0
+        starts = []
+        t = time
+        for number in range(blocks):
+            t += sum(s for n, kind, s in events if n == number and kind in ("sleep", "lost"))
+            starts.append(t)
+            t += .1
+        time += sum(s for n, kind, s in events if n < 0)
+        output = []
+
+        class Reader:
+            async def readexactly(self, count):
+                nonlocal time, read, slept
+                read += count
+                if read > blocks * size:
+                    raise asyncio.IncompleteReadError(b"", count)
+                number, offset = divmod(read - 1, size)
+                for n, kind, seconds in events:
+                    if n == number and kind == "sleep" and starts[number] > time:
+                        slept = seconds
+                time = max(time, starts[number] + (offset + 1) / size * .1 + .03)
+                if offset:
+                    time += sum(s for n, kind, s in events if n == number and kind == "waiting")
+                return bytes(count)
 
         @asynccontextmanager
         async def child(*args):
-            yield proc
+            yield types.SimpleNamespace(stdout=Reader())
 
-        blocks = []
-
-        def each(values):
-            return lambda: values[min(len(blocks), len(values) - 1)]
+        def receive(block):
+            nonlocal time
+            output.append((block.t, time))
+            time += sum(s for n, kind, s in events if n == len(output) and kind == "stall")
 
         with patch.object(audio, "_child", child), \
-                patch.object(audio.clock, "now", each([t + .1 for t in now])), \
-                patch.object(audio.clock, "slept", each(slept or [0])), \
-                patch.object(audio, "time", types.SimpleNamespace(monotonic=each(waited or [0]))):
+                patch.object(audio.clock, "now", lambda: time), \
+                patch.object(audio.clock, "slept", lambda: slept), \
+                patch.object(audio, "time", types.SimpleNamespace(monotonic=lambda: time - slept)):
             with self.assertRaises(asyncio.IncompleteReadError):
-                await audio._record("a", RATE, asyncio.Event(), blocks.append)
-        return [round(block.t, 2) for block in blocks]
+                await audio._record("a", RATE, asyncio.Event(), receive)
+        self.assertEqual(len(output), blocks)
+        stamps = [stamp for stamp, _ in output]
+        self.assertEqual(stamps, sorted(stamps))
+        for stamp, arrived in output:
+            self.assertLessEqual(stamp + .1, arrived + .001)
+        return zip(starts, stamps, strict=True)
+
+    async def test_stalls_do_not_move_the_times(self):
+        for number, kind, seconds in ((-1, "stall", 1.2), (0, "waiting", 1.2), (0, "waiting", .2),
+                                      (1, "stall", 1.2), (20, "stall", 2.45), (30, "stall", 3.5),
+                                      (30, "waiting", 2.45)):
+            with self.subTest(number=number, kind=kind, seconds=seconds):
+                for heard, stamp in await self.record((number, kind, seconds)):
+                    self.assertAlmostEqual(stamp, heard, delta=.06)
 
     async def test_times_follow_the_clock_after_sleep(self):
-        self.assertEqual(await self.times([100, 100.6, 100.2, 3700, 3700.1], [0, 0, 0, 3599, 3599]),
-                         [100, 100.1, 100.2, 3700, 3700.1])
-
-    async def test_a_busy_moment_never_puts_sound_in_the_future(self):
-        # 2.4 s without reading, then the backlog at once: every block keeps its own time.
-        backlog = [102.4] * 24 + [102.5, 102.6]
-        times = await self.times([100, *backlog])
-        for number, (stamp, now) in enumerate(zip(times, [100, *backlog], strict=True)):
-            self.assertAlmostEqual(stamp, 100 + number / 10, delta=.02)
-            self.assertLessEqual(stamp, now + .02)
+        for heard, stamp in await self.record((20, "sleep", 3600)):
+            self.assertAlmostEqual(stamp, heard, delta=.06)
 
     async def test_lost_sound_moves_the_times_on(self):
-        now = [100] + [105 + i / 10 for i in range(40)]
-        times = await self.times(now, waited=[t - 100 for t in now])
-        self.assertAlmostEqual(times[1], 100.1, delta=.01)
-        self.assertAlmostEqual(times[-1], now[-1], delta=.01)
+        pairs = list(await self.record((10, "lost", 5)))
+        self.assertAlmostEqual(*pairs[9], delta=.06)
+        self.assertAlmostEqual(*pairs[-1], delta=.06)
 
     async def test_times_ignore_a_corrected_system_clock(self):
         before = audio.clock.now()

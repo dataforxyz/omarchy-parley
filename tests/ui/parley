@@ -230,6 +230,7 @@ elif args[0] == "engine":
         if cmd["cmd"] == "configure":
             while (home / "hold").exists():
                 time.sleep(.03)
+            settings["request"] = cmd.get("request")
             if cmd.get("source") == "ja":
                 emit(event("error", code="unsupported-language", fatal=False, detail=""))
             elif (home / "refuse").exists():

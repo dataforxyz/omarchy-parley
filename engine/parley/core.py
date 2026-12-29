@@ -186,7 +186,7 @@ class Track:
         The recorder holds sound from both sides of this moment, so close it and
         open another. That costs a fraction of a second, but nothing can cross.
         """
-        midword = self.received and self.feed.quiet < 3
+        midword = self.feed.unvoiced < 3
         unread = not self.active and self.feed.discard()
         if midword or unread:
             self.session.warning("missed", self.name)
@@ -234,7 +234,7 @@ class Track:
         if self.retry:
             self.retry.cancel()
             self.retry = None
-            if queue and queue.qsize() > 1:  # more than the end marker
+            if self.feed.discard(queue):
                 self.session.warning("missed", self.name)
         if self.active:
             self.active.drain()
@@ -270,6 +270,7 @@ class Session:
         self.secrets = set()
         self.closing = {}
         self.muting = None
+        self.asked = self.answered = None  # request numbers, so replies can name theirs
         self.started = time.monotonic()
         self.duration = None
         self.complete = True
@@ -368,6 +369,8 @@ class Session:
 
     def announce(self, kind):
         fields = {k: self.current[k] for k in settings.LIVE if k != "insights"}
+        if kind == "config" and self.answered is not None:
+            fields["request"] = self.answered
         self.emit(kind, id=self.journal.id, saveAudio=self.recordings is not None, **fields)
 
     def error(self, code, detail="", fatal=False):
@@ -412,9 +415,11 @@ class Session:
         elif kind == "configure":
             if command.get("mic") is False:
                 self.mute()
-            changes = {k: v for k, v in command.items() if k != "cmd"}
+            changes = {k: v for k, v in command.items() if k not in ("cmd", "request")}
             if not all(k in settings.LIVE and settings.valid(k, v) for k, v in changes.items()):
                 return {"ok": False, "code": "invalid-settings"}
+            if type(command.get("request")) is int:
+                self.asked = command["request"]
             self.desired.update(changes)
             self.current["insights"] = self.desired["insights"]
             self.changed.set()
@@ -503,6 +508,8 @@ class Session:
         return engine, key
 
     async def apply(self, config):
+        request = self.asked
+        fields = ("engine", "mode", "source", "target")
         try:
             engine, key = await self.prepare(config)
         except asyncio.CancelledError:
@@ -512,16 +519,18 @@ class Session:
         except EngineError as exc:
             if self.muting:
                 await self.muting
+            if any(config[k] != self.desired[k] for k in fields):
+                return  # somebody has already chosen something else
             self.error(exc.code, exc.detail, fatal=not self.tracks)
             if self.tracks:
                 for name, value in config.items():
                     if self.desired[name] == value:
                         self.desired[name] = self.current[name]
+                self.answered = request
                 self.announce("config")
             return
         while pending := self.muting or self.closing.get(engine.info.id):
             await pending
-        fields = ("engine", "mode", "source", "target")
         if self.reason or any(config[k] != self.desired[k] for k in fields):
             return
         config["mic"] = self.desired["mic"]
@@ -544,7 +553,8 @@ class Session:
                 self.tracks[name].replace()
         if old is not None and old is not engine:
             self.retire(old)
-        if changed:
+        if changed or request != self.answered:
+            self.answered = request
             self.announce("config")
         self.refresh_state()
 

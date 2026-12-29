@@ -99,26 +99,42 @@ async def _record(device, rate, ready, receive):
             first = await proc.stdout.readexactly(2)
         ready.set()
         stamp = behind = None
+        early = []  # waiting for a time
         asleep = clock.slept()
         while True:
+            asked = clock.now()
             async with asyncio.timeout(3):
                 block = first + await proc.stdout.readexactly(rate // 10 * 2 - len(first))
                 first = b""
             # Count samples so buffering cannot blur the times, and lean slightly
             # towards the clock for drift. A busy moment only delays blocks, so
             # start over just after a sleep, or once it is clear some were lost.
-            now = clock.now() - .1
-            if stamp is None or clock.slept() - asleep > 1 or stamp - now > .5:
-                stamp = now
-                asleep = clock.slept()
-            if now - stamp < 1:
+            now = clock.now()
+            if clock.slept() - asleep > 1:
+                stamp, asleep = None, clock.slept()
+            elif stamp is not None and now - stamp > 1.1:
+                behind = behind or time.monotonic()
+                if time.monotonic() - behind > 3:
+                    stamp = None
+            else:
                 behind = None
-            elif behind is None:
-                behind = time.monotonic()
-            elif time.monotonic() - behind > 3:
-                stamp = now
+            if stamp is None:
+                # Blocks that were already waiting are older than they seem. The
+                # first one that took an ordinary wait, neither none nor a stall
+                # of our own, ended just now. It dates those before it.
+                early.append(block)
+                if not .02 <= now - asked < .15 and len(early) < 30:
+                    continue
+                stamp, behind = now - .1 * len(early), None
+                for block in early:
+                    receive(Chunk(block, stamp))
+                    stamp += .1
+                early.clear()
+                continue
             receive(Chunk(block, stamp))
-            stamp += .1 + max(-.0005, min(.0005, now - stamp))
+            stamp += .1
+            if now - asked >= .02:  # not while catching up
+                stamp += max(-.0005, min(.0005, now - stamp))
 
 
 async def capture(track, rate, fixed, receive, switched=None):
@@ -133,6 +149,7 @@ async def capture(track, rate, fixed, receive, switched=None):
     while True:
         changed = asyncio.Event()
         device = reader = None
+        pause = .1  # look again soon, as a change now can precede the subscription
         try:
             async with asyncio.TaskGroup() as group:
                 if not fixed:
@@ -152,7 +169,8 @@ async def capture(track, rate, fixed, receive, switched=None):
                     if fixed:
                         await asyncio.Future()
                     with suppress(TimeoutError):
-                        async with asyncio.timeout(5):
+                        pause = min(2 * pause, 5)
+                        async with asyncio.timeout(pause):
                             await changed.wait()
         except* (OSError, asyncio.IncompleteReadError):
             pass
@@ -171,6 +189,7 @@ class Feed:
         self.warning = warning
         self.queue = None
         self.quiet = 0
+        self.unvoiced = _PAUSE  # blocks since the last sound
         self.lead = deque(maxlen=_PREROLL)
 
     def gate(self):
@@ -191,12 +210,13 @@ class Feed:
             self.queue.put_nowait(None)
             self.queue = None
 
-    def discard(self):
+    def discard(self, queue=None):
         """Drop what nobody will read any more. True if it held more than silence."""
         gate, found = self.gate(), False
+        queue = queue or self.queue
         self.lead.clear()
-        while self.queue is not None and not self.queue.empty():
-            item = self.queue.get_nowait()
+        while queue is not None and not queue.empty():
+            item = queue.get_nowait()
             found = found or bool(item) and rms(item[1]) >= gate
         return found
 
@@ -205,12 +225,15 @@ class Feed:
             self.end()
             self.lead.clear()
             self.quiet = 0
+            self.unvoiced = _PAUSE
             self.state("reconnecting", "no-audio-device")
             return
         now = time.monotonic()
         if not isinstance(block, Chunk):
             block = Chunk(block, clock.now() - len(block) / (2 * RATE))
-        self.quiet = self.quiet + 1 if self.silent(block) else 0
+        silent = self.silent(block)
+        self.quiet = self.quiet + 1 if silent else 0
+        self.unvoiced = self.unvoiced + 1 if silent else 0
         if self.quiet > _MUTE:
             self.lead.append((now, block))
             if self.quiet == _PAUSE:

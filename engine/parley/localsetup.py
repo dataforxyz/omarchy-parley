@@ -52,7 +52,7 @@ def ready(kind="local") -> bool:
                 or marker.read_text() != _signature(kind)):
             return False
         lib = runtime / "lib"
-        if any(_linked(models, f.name) for f in files):
+        if _linked(runtime, "lib") or any(_linked(models, f.name) for f in files):
             return False
         if not all((models / f.name).is_file() and (models / f.name).stat().st_size == f.size
                    for f in files):
@@ -64,8 +64,10 @@ def ready(kind="local") -> bool:
             checks = ("numpy/__init__.py", "ctranslate2/__init__.py", "sentencepiece/__init__.py",
                       "yaml/__init__.py", "ctranslate2/_ext.*.so", "numpy/_core/_multiarray_umath.*.so",
                       "sentencepiece/_sentencepiece.*.so")
-        return all(any(p.is_file() and not _linked(runtime, p.relative_to(runtime))
-                       for p in lib.glob(pattern)) for pattern in checks)
+        if any(os.path.islink(os.path.join(folder, name))
+               for folder, folders, names in os.walk(lib) for name in folders + names):
+            return False
+        return all(any(p.is_file() for p in lib.glob(pattern)) for pattern in checks)
     except (OSError, UnicodeError):
         return False
 
