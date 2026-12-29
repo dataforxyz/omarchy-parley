@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
@@ -25,9 +26,26 @@ FocusScope {
   }
   readonly property bool canConfigure: !service.busy || (service.active && service.confirmed && !service.stopping)
   readonly property bool recording: service.savingAudio && service.active
+  readonly property bool willRecord: !service.busy && settings.saveAudio
   readonly property bool savedRecording: reading && !service.busy && service.archive.audio
+  readonly property var warningBook: service.live.storageWarning ? service.live :
+      reading && service.archive.storageWarning ? service.archive : null
+  readonly property string storageText: {
+    if (!warningBook) return ""
+    const key = warningBook.storageWarning
+    const past = warningBook === service.archive || service.ended
+    return tr.t((past && key !== "unsaved" ? "archive." : "error.") + key)
+  }
+  readonly property string errorText: {
+    if (!service.problem) return ""
+    const text = tr.t("error." + service.problem)
+    if (service.problem !== "tooLarge") return text
+    // Display a portable location. Only the CLI accesses session files.
+    const base = (Quickshell.env("XDG_DATA_HOME") || "").startsWith("/") ? "$XDG_DATA_HOME" : "~/.local/share"
+    return text.arg(base).arg(service.largeSession)
+  }
   readonly property real popupInset: recording ? Style.space(44) : 0
-  readonly property bool compact: width < Style.space(recording || settings.saveAudio ? 980 : 880)
+  readonly property bool compact: width < Style.space(recording || willRecord ? 980 : 880)
   readonly property bool tiny: width < Style.space(580)
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
@@ -241,7 +259,7 @@ FocusScope {
           Layout.minimumWidth: 0
         }
         Label {
-          visible: workspace.recording || (!workspace.service.busy && workspace.settings.saveAudio)
+          visible: workspace.recording || workspace.willRecord
           color: workspace.recording ? workspace.urgent : workspace.ink
           font.bold: true
           text: workspace.recording ? "󰑊 " + workspace.tr.t("recording") : "· " + workspace.tr.t("willSave")
@@ -252,7 +270,7 @@ FocusScope {
           opacity: 0.8
         }
         Label {
-          visible: !((workspace.recording || workspace.settings.saveAudio) && workspace.width < Style.space(500)) && (Number.isFinite(workspace.service.cost) || workspace.hourly > 0)
+          visible: !((workspace.recording || workspace.willRecord) && workspace.width < Style.space(500)) && (Number.isFinite(workspace.service.cost) || workspace.hourly > 0)
           text: Number.isFinite(workspace.service.cost)
             ? workspace.tr.t("spent").arg(Commons.I18n.formatNumber(workspace.service.cost, 2))
             : workspace.tr.t("hourly").arg(Commons.I18n.formatNumber(workspace.hourly, 2))
@@ -350,18 +368,39 @@ FocusScope {
       Rule { width: parent.width; anchors.bottom: parent.bottom }
     }
 
+    // Storage loss stays visible through retries and transient notices.
+    RowLayout {
+      visible: !!workspace.warningBook
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.space(12)
+      Layout.rightMargin: Style.space(8)
+      Layout.topMargin: Style.space(3)
+      Layout.bottomMargin: Style.space(3)
+      Label {
+        Layout.fillWidth: true
+        text: workspace.storageText
+        color: workspace.urgent
+        wrapMode: Text.Wrap
+      }
+      Tool {
+        iconText: "󰅖"
+        hint: workspace.tr.t("dismiss")
+        onClicked: workspace.warningBook.dismissed = true
+      }
+    }
     RowLayout {
       Layout.fillWidth: true
       Layout.margins: Style.space(8)
       visible: !!workspace.service.problem
       Label {
         Layout.fillWidth: true
-        text: workspace.tr.t("error." + workspace.service.problem)
+        text: workspace.errorText
         wrapMode: Text.Wrap
         color: workspace.service.problem ? workspace.urgent : workspace.accent
       }
       Tool {
-        visible: !!workspace.service.problem && !workspace.service.busy && !workspace.reading && (!workspace.setup || ["save", "load"].includes(workspace.service.problem))
+        visible: !!workspace.service.problem && workspace.service.problem !== "tooLarge" &&
+                 !workspace.service.busy && !workspace.reading && (!workspace.setup || ["save", "load"].includes(workspace.service.problem))
         label: workspace.tr.t(["save", "load"].includes(workspace.service.problem) ? "retry" : "setup")
         onClicked: workspace.showErrorAction()
       }
@@ -474,7 +513,7 @@ FocusScope {
         font.pixelSize: Style.font.icon
       }
       Label {
-        text: workspace.savedRecording ? workspace.tr.t(workspace.service.problem === "no-audio" ?
+        text: workspace.savedRecording ? workspace.tr.t(!workspace.service.archive.saved || workspace.service.problem === "no-audio" ?
             "private" : "savedRecording") : workspace.privacy(workspace.receiving)
         Layout.fillWidth: !workspace.message
         Layout.preferredWidth: workspace.message ? implicitWidth : 0

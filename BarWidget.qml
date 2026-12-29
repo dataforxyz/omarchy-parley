@@ -21,11 +21,13 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     active: (root.service && root.service.busy) || root.phase === "error"
-    text: root.phase === "idle" ? "󰨖"
+    readonly property string statusIcon: root.phase === "idle" ? "󰨖"
         : root.phase === "paused" ? "󰏤"
         : root.phase === "error" ? "󰀪"
         : root.phase === "reconnecting" ? "󰑓"
-        : root.phase === "listening" ? (root.vertical ? "󰑊" : root.saving ? "󰑊  󰆓" : "󰑊  󰨖") : "󰔛"
+        : root.phase === "listening" ? "󰑊" : "󰔛"
+    text: root.saving ? (root.vertical ? "󰆓" : statusIcon + "  󰆓")
+        : root.phase === "listening" && !root.vertical ? statusIcon + "  󰨖" : statusIcon
     tooltipText: Data.neutral(strings.t(root.service && root.service.busy ? "bar.stop" : "bar.start").arg(strings.t("state." + root.phase)) +
         (root.saving ? "\n" + strings.t("recording") : ""))
     onPressed: mouseButton => {

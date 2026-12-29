@@ -72,8 +72,8 @@ function segment(e) {
       typeof e.text === "string" && e.text.length <= 8192
 }
 
-function startOf(e) {
-  return Number.isFinite(e.start) && e.start >= 0 ? e.start : e.t
+function startOf(e, fallback = e.t) {
+  return Number.isFinite(e.start) && e.start >= 0 ? e.start : fallback
 }
 
 function compare(a, b) {

@@ -18,7 +18,7 @@ class Plugin(unittest.TestCase):
             self.assertTrue(catalogs[1][key])
             self.assertCountEqual(re.findall(r"%\d", value), re.findall(r"%\d", catalogs[1][key]))
         for code in ("no-key bad-key no-credit rate-limited network no-audio-device engine-refused "
-                     "not-set-up unsupported-language already-running internal").split():
+                     "not-set-up unsupported-language already-running internal audio-not-saved transcript-not-saved").split():
             self.assertIn("error." + code, catalogs[0])
         self.assertIn("overloaded", catalogs[0])
         for path in [*ROOT.glob("*.qml"), *(ROOT / "ui").glob("*.qml")]:
@@ -106,7 +106,7 @@ class Window(unittest.TestCase):
                     self.assertIn("words may be missing", " ".join(d.probe("labels")))
                     self.assertIn("Audio goes to OpenAI", d.probe("labels"))
             d.event("session.ended", complete=False, saved=True, reason="stopped")
-            self.assertIn("end of the call", " ".join(d.probe("labels")))
+            self.assertIn("words may be missing from this call", " ".join(d.probe("labels")))
 
     def test_regression_device(self):
         with display() as d:
@@ -205,15 +205,149 @@ class Window(unittest.TestCase):
             self.assertFalse(any("saveAudio" in row.get("command", {}) for row in d.calls()))
             self.assertTrue(json.loads((d.work / "prefs").read_text())["saveAudio"])
 
-    def test_audio_event(self):
+    def test_storage_recording_events(self):
         with display() as d:
-            self.assertFalse(d.state()["recording"])
-            d.event("audio", track="them", file="audio-them.wav", start=time.time(), rate=16000)
-            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            def check(on):
+                state = d.state()
+                self.assertEqual(on, state["recording"])
+                self.assertEqual(on, "Saving audio" in state["barTip"])
+                self.assertEqual(on, "Saving audio" in " ".join(d.probe("labels")))
+            check(False)
+            d.event("recording", on=True)
+            check(True)
             d.event("state", state="paused")
-            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            check(True)
+            d.event("recording", on=False)
+            d.event("recording", on="true")
+            d.event("audio", track="them", file="audio-them.wav", start=time.time(), rate=16000)
+            d.event("config", id="2026-06-24_090000", engine="openai-live", mode="translate",
+                    source="es", target="en", mic=True, saveAudio=True)
+            check(False)
         with display("archive") as d:
             self.assertFalse(any(b["name"] == "Identify speakers" for b in d.tools()))
+
+    def test_storage_before_speech(self):
+        with display("empty") as d:
+            prefs = d.work / "prefs"
+            prefs.write_text(json.dumps({"saveAudio": True}))
+            hold = d.work / "hold-start"
+            hold.touch()
+            (d.work / "hold-words").touch()
+            d.click("Start")
+            d.wait(lambda: {"args": ["engine"]} in d.calls())
+            with self.subTest("no optimistic sign while waiting"):
+                self.assertFalse(d.state()["recording"])
+            prefs.write_text(json.dumps({"saveAudio": False}))
+            hold.unlink()
+            state = d.until(lambda s: s["phase"] == "listening")
+            self.assertFalse(state["recording"])
+            self.assertFalse(state["settings"]["saveAudio"])
+            self.assertEqual(0, state["count"])
+            d.event("session.started", id="2026-06-24_090000", engine="openai-live", mode="translate",
+                    source="es", target="en", mic=True, saveAudio=True)
+            self.assertIn("Saving audio", d.state()["barTip"])
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            (d.work / "hold-words").unlink()
+
+    def test_storage_failures(self):
+        with display("recording", "420x260") as d:
+            d.event("recording", on=False)
+            for code, words in [("audio-not-saved", "Audio"), ("transcript-not-saved", "transcript")]:
+                with self.subTest(code=code):
+                    d.event("error", code=code, fatal=False)
+                    d.event("state", state="reconnecting", code="network")
+                    d.event("state", state="listening")
+                    state = d.event("usage", duration=750, seconds=1400, cost=1.1)
+                    self.assertEqual("listening", state["phase"])
+                    self.assertFalse(state["notice"])
+                    labels = " ".join(d.probe("labels"))
+                    self.assertIn(words.lower(), labels.lower())
+                    self.assertIn("not being saved", labels)
+                    self.assertNotIn("Saving audio", labels)
+                    d.click("Dismiss")
+                    self.assertNotIn("not being saved", " ".join(d.probe("labels")))
+
+    def test_storage_combined(self):
+        with display("recording") as d:
+            d.event("recording", on=False)
+            d.event("error", code="audio-not-saved", fatal=False)
+            d.event("error", code="transcript-not-saved", fatal=False)
+            d.event("session.ended", saved=False, complete=False, reason="stopped")
+            self.assertIn("audio and transcript", " ".join(d.probe("labels")).lower())
+            self.assertNotIn("Saving audio", " ".join(d.probe("labels")))
+
+    def test_storage_unsaved_archive(self):
+        with display("history") as d:
+            (d.work / "unsaved").touch()
+            d.keys("Return")
+            d.until(lambda s: s["page"] == "archive")
+            labels = " ".join(d.probe("labels"))
+            self.assertNotIn("Audio saved", labels)
+            self.assertIn("incomplete", labels.lower())
+
+    def test_storage_oversize(self):
+        with display("history") as d:
+            (d.work / "oversize").touch()
+            d.keys("Return")
+            d.wait(lambda: any(row.get("args", [])[:2] == ["sessions", "show"] for row in d.calls()))
+            d.until(lambda s: not s["fetching"])
+            labels = " ".join(d.probe("labels"))
+            self.assertIn("too large", labels)
+            self.assertIn("parley/sessions/2026-06-24_090000/transcript.txt", labels)
+
+    def test_storage_withdraw(self):
+        with display("scroll") as d:
+            def partial(seg, text, start=1):
+                return d.event("partial", seg=seg, track="them", side="source", text=text, start=start)
+            d.pointer(78, 162, "press button1")
+            d.pointer(320, 247)
+            d.pointer(320, 247, "release button1")
+            d.keys("c", ctrl=True)
+            d.until(lambda s: s["notice"] == "copied")
+            original = d.clipboard()
+            before = d.state()["panes"][0]
+            self.assertTrue(before["selected"])
+            partial(501, "Earlier")
+            partial(502, "Later", 2)
+            partial(501, "")
+            partial(502, "Revised", 2)
+            time.sleep(.12)
+            after = d.state()["panes"][0]
+            self.assertEqual(before["index"] + 1, after["index"])
+            self.assertEqual((before["words"], before["offset"]), (after["words"], after["offset"]))
+            self.assertEqual(before["first"] + 1, after["first"])
+            partial(502, "")
+            time.sleep(.12)
+            after = d.state()["panes"][0]
+            self.assertEqual(before, after)
+            d.probe("clearCopy")
+            d.keys("c", ctrl=True)
+            d.wait(lambda: d.clipboard() == original)
+
+    def test_storage_partial_capacity(self):
+        with display() as d:
+            count = d.state()["count"]
+            for i in range(40):
+                for text in ("Testing", ""):
+                    d.event("partial", seg=100+i, track="them", side="source", text=text, start=1)
+            d.event("partial", seg=900, track="them", side="source", text="", start=1)
+            state = d.event("partial", seg=901, track="them", side="source", text="Still here", start=1)
+            self.assertEqual(count+1, state["count"])
+            self.assertEqual(2, state["pending"])
+            d.click("Copy entire pane")
+            self.assertTrue(d.clipboard().startswith("Them: Still here"))
+
+    def test_storage_late_partial(self):
+        with display("order") as d:
+            row = dict(track="them", side="source")
+            d.event("segment", **row, seg=100, start=2, end=3, text="Answer")
+            d.event("partial", **row, seg=101, start=3, text="Question")
+            d.event("partial", **row, seg=101, start=1, text="Question?")
+            d.click("Copy entire pane")
+            self.assertTrue(d.clipboard().startswith("Them: Question?\n\nThem: Answer"))
+            d.event("segment", **row, seg=101, start=1, end=2, text="The question?")
+            d.click("Copy entire pane")
+            self.assertTrue(d.clipboard().startswith("Them: The question?\n\nThem: Answer"))
 
     def test_identify_speakers(self):
         with display("speakers") as d:

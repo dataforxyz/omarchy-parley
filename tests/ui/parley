@@ -70,10 +70,13 @@ if data.exists():
 
 def transcript(saved=False):
     yield dict(event("session.started", id=sessions[0]["id"], **settings), t=now)
-    if settings["saveAudio"] or (saved and scene in ("speakers", "named")):
-        yield event("audio", track="them", file="audio-them.wav", start=now, rate=16000)
     if not saved:
         yield event("state", state="listening")
+        while (home / "hold-words").exists():
+            time.sleep(.02)
+    if settings["saveAudio"] or (saved and (scene in ("speakers", "named") or (home / "unsaved").exists())):
+        yield event("audio", track="them", file="audio-them.wav", start=now, rate=16000)
+    if not saved:
         yield event("usage", seconds=740, cost=0.82)
     if saved:
         yield event("insight", id="1", text="Bring a camera to compare the signs.", **{"from": "agent"})
@@ -173,7 +176,12 @@ elif args[0] == "prompt":
     print("Read the latest transcript." + (" Follow along." if "--proactive" in args else ""))
 elif args[0] == "sessions":
     if args[1] == "show":
-        emit(list(transcript(True)))
+        if (home / "oversize").exists():
+            print("[" + " " * (32 * 1024 * 1024) + "]")
+        else:
+            rows = list(transcript(True))
+            rows.append(event("session.ended", saved=not (home / "unsaved").exists(), reason="stopped"))
+            emit(rows)
     elif args[1] == "delete":
         (home / args[2]).touch()
     else:
@@ -188,6 +196,10 @@ elif args[0] == "engine":
     print("broken\n" + "x"*66000, flush=True)
     emit(event("unknown"))
     emit(event("segment", seg=1, side="source", track="them", text=[]))
+    while (home / "hold-start").exists():
+        time.sleep(.02)
+    if data.exists():
+        settings.update(json.loads(data.read_text()))
     for row in transcript():
         emit(row)
     if scene == "insights":

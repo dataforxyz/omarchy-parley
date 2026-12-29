@@ -46,6 +46,25 @@ Item {
     anchorPos = headPos = 0
   }
 
+  // Keep selection endpoints on their original words when an earlier
+  // partial disappears. If an endpoint itself vanished, clip it inward.
+  function withdraw(row) {
+    if (first < 0 || row > last) return
+    if (row === first && first === last) {
+      clearSelection()
+      return
+    }
+    const forward = forwards
+    const lo = row < first ? first - 1 : first
+    const hi = last - 1
+    const start = row === first ? 0 : from
+    const end = row === last ? stream.get(hi).words.length : to
+    anchorRow = forward ? lo : hi
+    headRow = forward ? hi : lo
+    anchorPos = forward ? start : end
+    headPos = forward ? end : start
+  }
+
   function selectAll() {
     if (!stream.count) return
     anchorRow = 0
@@ -127,6 +146,7 @@ Item {
       pane.anchorRow = Data.shifted(pane.anchorRow, from, to)
       pane.headRow = Data.shifted(pane.headRow, from, to)
     }
+    function onWithdrawn(row) { pane.withdraw(row) }
     function onTrimmed(amount) {
       if (pane.first < amount) pane.clearSelection()
       else {
