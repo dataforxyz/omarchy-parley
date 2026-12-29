@@ -36,12 +36,17 @@ def _run(args):
 
 
 def _control(args):
-    result = sessions.request({"cmd": args.command})
+    command = {"cmd": args.command}
+    if getattr(args, "state", None):
+        command["on"] = args.state == "on"
+    result = sessions.request(command)
     if args.json:
         print(json.dumps(result))
     elif result["ok"]:
         if args.command == "status":
             print(sessions.clean(f'{result["id"]}  {result["state"]}  {result["settings"]["engine"]}'))
+        elif args.command == "mic":
+            print("Microphone", "on" if result["mic"] else "off")
     else:
         print(sessions.clean(result["code"]), file=sys.stderr)
     if not result["ok"]:
@@ -207,6 +212,7 @@ def main():
         add(name, _summon)
     for name in ("status", "stop"):
         add(name, _control)
+    add("mic", _control).add_argument("state", nargs="?", choices=("on", "off"))
     add("engines", _engines)
     cfg = add("settings", _settings).add_subparsers(dest="action")
     add("get", _settings, cfg).add_argument("name", nargs="?")

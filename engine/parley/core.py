@@ -412,6 +412,12 @@ class Session:
             self.stop()
         elif self.reason:
             return {"ok": False, "code": "not-running"}
+        elif kind == "mic":
+            # Decide here, so quick presses alternate even while one is pending.
+            on = command.get("on")
+            result = self.command({"cmd": "configure",
+                                   "mic": not self.desired["mic"] if on is None else on})
+            return dict(result, mic=self.desired["mic"]) if result["ok"] else result
         elif kind == "configure":
             if command.get("mic") is False:
                 self.mute()

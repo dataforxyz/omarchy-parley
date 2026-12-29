@@ -12,6 +12,7 @@ BarWidget {
   readonly property var host: root.bar ? root.bar.shell : null
   readonly property var service: host ? host.serviceFor(root.moduleName) : null
   readonly property bool saving: !!service && service.savingAudio
+  readonly property bool mic: !!service && service.active && service.confirmed && service.current.mic
   readonly property string phase: service ? service.phase : "idle"
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -26,10 +27,10 @@ BarWidget {
         : root.phase === "error" ? "󰀪"
         : root.phase === "reconnecting" ? "󰑓"
         : root.phase === "listening" ? "󰑊" : "󰔛"
-    text: root.saving ? (root.vertical ? "󰆓" : statusIcon + "  󰆓")
-        : root.phase === "listening" && !root.vertical ? statusIcon + "  󰨖" : statusIcon
+    text: root.vertical ? (root.saving ? "󰆓" : root.mic && root.phase === "listening" ? "󰍬" : statusIcon)
+        : statusIcon + (root.saving ? "  󰆓" : root.phase === "listening" ? "  󰨖" : "") + (root.mic ? "  󰍬" : "")
     tooltipText: Data.neutral(strings.t(root.service && root.service.busy ? "bar.stop" : "bar.start").arg(strings.t("state." + root.phase)) +
-        (root.saving ? "\n" + strings.t("recording") : ""))
+        (root.mic ? "\n" + strings.t("bar.mic") : "") + (root.saving ? "\n" + strings.t("recording") : ""))
     onPressed: mouseButton => {
       if (mouseButton === Qt.RightButton && root.service && root.service.busy) root.service.stop()
       else if (root.host && (mouseButton === Qt.LeftButton || mouseButton === Qt.RightButton))

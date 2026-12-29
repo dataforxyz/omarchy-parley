@@ -58,12 +58,21 @@ o.rebind("SUPER + ALT + T", "Parley", os.getenv("HOME") .. "/.config/omarchy/plu
 
 Use `parley start` instead of `parley open` to begin captions right away. Pressing it again never starts a second capture.
 
+To turn your microphone on or off during a call, whichever window you are in, add a second shortcut:
+
+```lua
+o.rebind("SUPER + ALT + M", "Parley microphone", os.getenv("HOME") .. "/.config/omarchy/plugins/dataforxyz.parley/bin/parley mic")
+```
+
+The bar shows a microphone while yours is included. This shortcut changes the current call only. The microphone button in the window also sets what the next call starts with.
+
 ### Terminal
 
 Run these from `~/.config/omarchy/plugins/dataforxyz.parley`, or use the full path.
 
 ```sh
 bin/parley status              # what is running now
+bin/parley mic                 # microphone on or off during a call
 bin/parley listen              # captions in the terminal, without the window
 bin/parley tail                # the last minute of the conversation
 bin/parley sessions list       # past sessions

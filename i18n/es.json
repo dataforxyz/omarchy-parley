@@ -8,6 +8,7 @@
   "state.error": "Se detuvo",
   "bar.start": "Parley · %1\nClic para abrir · Clic derecho para iniciar",
   "bar.stop": "Parley · %1\nClic para abrir · Clic derecho para detener",
+  "bar.mic": "Micrófono activado",
   "intro": "Lee lo que se escucha en tu computadora. Elige cómo convertir la voz en texto.",
   "startListening": "Empezar a escuchar",
   "start": "Iniciar",

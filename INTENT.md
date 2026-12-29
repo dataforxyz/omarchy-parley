@@ -58,7 +58,7 @@ Show approximate cost for paid engines and say plainly when audio leaves the com
 6. Saved audio and speaker identification.
 
 ## What the prototype proved
-[prototype/](prototype) captures system audio with `parec` and captions it with OpenAI.
+Before Parley, two small scripts captured system audio with `parec` and captioned it with OpenAI. They are gone now, but remain in the Git history.
 
 On the 28-second sample call in [tests/fixtures/](tests/fixtures):
 

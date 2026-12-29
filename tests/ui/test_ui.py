@@ -76,6 +76,10 @@ class Window(unittest.TestCase):
             state = d.event("config", id="2026-06-24_090000", engine="openai-live",
                             mode="translate", mic=True, target="en", source="es")
             self.assertTrue(state["settings"]["mic"])
+            self.assertIn("Microphone on", state["barTip"])
+            state = d.event("config", id="2026-06-24_090000", engine="openai-live",
+                            mode="translate", mic=False, target="en", source="es")
+            self.assertNotIn("Microphone on", state["barTip"])
 
     def test_regression_pending(self):
         with display() as d:

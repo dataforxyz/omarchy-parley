@@ -267,6 +267,27 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         self.send(cmd="stop")
         self.finish()
 
+    def test_mic_from_outside(self):
+        def mic(*state):
+            return subprocess.run([Path(__file__).resolve().parents[2] / "bin/parley", "mic", *state], capture_output=True, text=True, timeout=30)
+
+        self.assertEqual(mic().returncode, 3)
+        self.start()
+        self.assertEqual(mic().stdout, "Microphone on\n")
+        self.until(type="config", mic=True)
+        self.until(text="run me 1")
+        self.assertEqual(mic().stdout, "Microphone off\n")
+        self.until(type="config", mic=False)
+        self.assertEqual(recorders(self.proc.pid), self.pids)
+        self.assertEqual(mic("off").stdout, "Microphone off\n")
+        # Quick presses alternate without waiting for the microphone to open.
+        self.assertEqual([sessions.request({"cmd": "mic"})["mic"] for _ in range(3)], [True, False, True])
+        self.assertEqual(sessions.request({"cmd": "mic", "on": "yes"})["code"], "invalid-settings")
+        self.wait_for(lambda: sessions.request({"cmd": "status"})["settings"]["mic"])
+        self.assertFalse(paths.settings_file().exists())
+        self.send(cmd="stop")
+        self.finish()
+
     def test_configure_status_and_insights(self):
         self.start("warn")
         initial = sessions.request({"cmd": "status"})

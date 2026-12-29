@@ -8,6 +8,7 @@
   "state.error": "Stopped",
   "bar.start": "Parley · %1\nClick to open · Right-click to start",
   "bar.stop": "Parley · %1\nClick to open · Right-click to stop",
+  "bar.mic": "Microphone on",
   "intro": "Read what your computer plays. Choose how to turn speech into text.",
   "startListening": "Start listening",
   "start": "Start",
