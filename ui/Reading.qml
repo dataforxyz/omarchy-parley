@@ -34,7 +34,8 @@ Item {
     service: reading.service
     archive: reading.archive
     stream: reading.book.source
-    speakers: reading.book.speakers
+    book: reading.book
+    onRename: (control, number) => reading.desk.rename(control, number)
     title: service.strings.t("original")
     language: reading.desk.language(reading.desk.automatic(reading.config) ? "auto" : reading.config.source)
     waiting: service.strings.t(service.busy ? "waitingAudio" : "emptySource")
@@ -101,7 +102,8 @@ Item {
     service: reading.service
     archive: reading.archive
     stream: reading.book.target
-    speakers: reading.book.speakers
+    book: reading.book
+    onRename: (control, number) => reading.desk.rename(control, number)
     title: service.strings.t("translation")
     language: reading.desk.language(reading.config.target)
     waiting: service.strings.t(service.busy ? "waitingTranslation" : "emptyTarget")

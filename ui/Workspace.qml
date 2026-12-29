@@ -16,11 +16,18 @@ FocusScope {
   readonly property var current: service.current
   readonly property string micChange: service.changingMic ?
       tr.t(current.mic ? "turningOff" : "turningOn") : ""
-  readonly property string message: micChange || (service.notice ? tr.t(tiny && ["missed", "overloaded", "incomplete"].includes(service.notice) ?
-          "short." + service.notice : service.notice) :
-      service.changingEngine ? tr.t("switching").arg(provider(engine)) : "")
+  readonly property string message: {
+    if (micChange) return micChange
+    const key = service.notice
+    if (tiny && ["missed", "overloaded", "incomplete"].includes(key)) return tr.t("short." + key)
+    if (key) return tr.t(key)
+    return service.changingEngine ? tr.t("switching").arg(provider(engine)) : ""
+  }
   readonly property bool canConfigure: !service.busy || (service.active && service.confirmed && !service.stopping)
-  readonly property bool compact: width < Style.space(880)
+  readonly property bool recording: service.savingAudio && service.active
+  readonly property bool savedRecording: reading && !service.busy && service.archive.audio
+  readonly property real popupInset: recording ? Style.space(44) : 0
+  readonly property bool compact: width < Style.space(recording || settings.saveAudio ? 980 : 880)
   readonly property bool tiny: width < Style.space(580)
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
@@ -69,11 +76,14 @@ FocusScope {
     return Number.isFinite(cost) ? tr.t("estimate").arg(privacy(e)).arg(Commons.I18n.formatNumber(cost, 2)) : privacy(e)
   }
   readonly property real hourly: {
-    const price = engine && engine.cost[settings.mode]
-    return Number.isFinite(price) ? price * (settings.mic ? 2 : 1) : 0
+    const price = receiving && receiving.cost[current.mode]
+    return Number.isFinite(price) ? price * (current.mic ? 2 : 1) : 0
   }
   function pick(button, kind) { picker.show(button, kind) }
+  function rename(control, number) { names.edit(control, number) }
   function goLive() {
+    identify.close()
+    names.close()
     service.cancelQuery()
     page = "live"
   }
@@ -132,13 +142,16 @@ FocusScope {
   }
 
   Picker { id: picker; desk: workspace }
+  SpeakerDialog { id: identify; desk: workspace }
+  NameDialog { id: names; desk: workspace }
   Controls.Popup {
     id: help
     modal: true
     focus: true
-    anchors.centerIn: parent
+    x: (workspace.width - width) / 2
+    y: Math.max(workspace.popupInset, (workspace.height - height) / 2)
     width: Math.min(workspace.width - Style.space(16), Style.space(440))
-    height: Math.min(workspace.height - Style.space(16), keys.implicitHeight + padding * 2)
+    height: Math.min(workspace.height - workspace.popupInset - Style.space(16), keys.implicitHeight + padding * 2)
     padding: Style.space(14)
     background: Rectangle {
       color: Commons.Color.background
@@ -225,6 +238,13 @@ FocusScope {
           font.bold: true
           leftPadding: Style.space(3)
           Layout.maximumWidth: workspace.tiny ? Style.space(90) : Style.space(125)
+          Layout.minimumWidth: 0
+        }
+        Label {
+          visible: workspace.recording || (!workspace.service.busy && workspace.settings.saveAudio)
+          color: workspace.recording ? workspace.urgent : workspace.ink
+          font.bold: true
+          text: workspace.recording ? "󰑊 " + workspace.tr.t("recording") : "· " + workspace.tr.t("willSave")
         }
         Label {
           visible: workspace.service.active || workspace.service.elapsed > 0
@@ -232,7 +252,7 @@ FocusScope {
           opacity: 0.8
         }
         Label {
-          visible: Number.isFinite(workspace.service.cost) || workspace.hourly > 0
+          visible: !((workspace.recording || workspace.settings.saveAudio) && workspace.width < Style.space(500)) && (Number.isFinite(workspace.service.cost) || workspace.hourly > 0)
           text: Number.isFinite(workspace.service.cost)
             ? workspace.tr.t("spent").arg(Commons.I18n.formatNumber(workspace.service.cost, 2))
             : workspace.tr.t("hourly").arg(Commons.I18n.formatNumber(workspace.hourly, 2))
@@ -341,7 +361,7 @@ FocusScope {
         color: workspace.service.problem ? workspace.urgent : workspace.accent
       }
       Tool {
-        visible: !!workspace.service.problem && !workspace.service.busy && (!workspace.setup || ["save", "load"].includes(workspace.service.problem))
+        visible: !!workspace.service.problem && !workspace.service.busy && !workspace.reading && (!workspace.setup || ["save", "load"].includes(workspace.service.problem))
         label: workspace.tr.t(["save", "load"].includes(workspace.service.problem) ? "retry" : "setup")
         onClicked: workspace.showErrorAction()
       }
@@ -383,10 +403,29 @@ FocusScope {
       }
       Label {
         Layout.fillWidth: true
-        text: workspace.archiveInfo ? workspace.date(workspace.archiveInfo.t) : ""
+        Layout.minimumWidth: 0
+        text: workspace.tiny && speakerAction.visible ? "" : workspace.archiveInfo ? workspace.date(workspace.archiveInfo.t) : ""
         horizontalAlignment: Text.AlignHCenter
       }
-      Tool { label: workspace.tr.t("back"); onClicked: workspace.goLive() }
+      Tool {
+        id: speakerAction
+        visible: workspace.service.archive.audio && !!workspace.archiveInfo && !workspace.archiveInfo.live
+        enabled: !workspace.service.speakers.running || workspace.service.speakers.here
+        label: workspace.service.speakers.here ? workspace.tr.t("progress").arg(
+            Commons.I18n.formatNumber(Math.round(workspace.service.speakers.fraction * 100))) : workspace.tr.t("identify")
+        iconText: workspace.service.speakers.here ? "󰅖" : "󰡉"
+        hint: workspace.tr.t(workspace.service.speakers.here ? "cancel" : "identify")
+        onClicked: {
+          if (workspace.service.speakers.here) workspace.service.speakers.cancel()
+          else identify.open()
+        }
+      }
+      Tool {
+        label: workspace.tiny ? "" : workspace.tr.t("back")
+        iconText: workspace.tiny ? "󰨖" : ""
+        hint: workspace.tr.t("back")
+        onClicked: workspace.goLive()
+      }
     }
 
     Reading {
@@ -430,12 +469,13 @@ FocusScope {
       Layout.preferredHeight: Style.space(workspace.tiny ? 30 : 38)
       spacing: Style.space(4)
       Label {
-        text: workspace.receiving && workspace.receiving.leaves ? "󰅟" : "󰌾"
+        text: !workspace.savedRecording && workspace.receiving && workspace.receiving.leaves ? "󰅟" : "󰌾"
         opacity: 0.78
         font.pixelSize: Style.font.icon
       }
       Label {
-        text: workspace.privacy(workspace.receiving)
+        text: workspace.savedRecording ? workspace.tr.t(workspace.service.problem === "no-audio" ?
+            "private" : "savedRecording") : workspace.privacy(workspace.receiving)
         Layout.fillWidth: !workspace.message
         Layout.preferredWidth: workspace.message ? implicitWidth : 0
         Layout.minimumWidth: 0

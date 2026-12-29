@@ -16,5 +16,5 @@ Ui.Button {
   opacity: enabled ? 1 : 0.45
   Accessible.role: Accessible.Button
   Accessible.name: hint || label
-  Accessible.onPressAction: clicked()
+  Accessible.onPressAction: if (enabled) clicked()
 }

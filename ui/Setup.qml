@@ -15,7 +15,6 @@ Flickable {
   readonly property bool missing: local && engine.available === "not-set-up"
   readonly property bool requireKey: service.needsKey || ["bad-key", "no-key"].includes(service.problem)
   property bool replaceKey: false
-  property bool confirmRemove: false
   readonly property bool keyVisible: !!engine && !!engine.provider && (requireKey || replaceKey)
 
   contentHeight: column.implicitHeight + Style.space(shortForm ? 12 : 32)
@@ -25,13 +24,12 @@ Flickable {
   function reset() {
     secret.clear()
     replaceKey = false
-    confirmRemove = false
   }
   onVisibleChanged: {
     reset()
-    if (visible && missing) service.checkLocal()
+    if (visible && missing) service.localModels.check()
   }
-  onMissingChanged: if (visible && missing) service.checkLocal()
+  onMissingChanged: if (visible && missing) service.localModels.check()
   onEngineChanged: reset()
   function finish() {
     if (!visible) return
@@ -68,7 +66,7 @@ Flickable {
     width: Math.min(setup.width - Style.space(40), Style.space(460))
     x: Math.round((setup.width - width) / 2)
     y: Math.max(Style.space(setup.shortForm ? 6 : 16), Math.round((setup.height - implicitHeight) / 2))
-    spacing: Style.space(setup.shortForm ? 5 : 12)
+    spacing: Style.space(setup.shortForm ? 4 : 12)
     RowLayout {
       Label {
         text: "󰨖"
@@ -96,7 +94,7 @@ Flickable {
     }
     RowLayout {
       Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
-      enabled: !setup.service.installing && !setup.service.savingKey
+      enabled: !setup.service.localModels.running && !setup.service.savingKey
       Chooser {
         desk: setup.desk
         kind: "engine"
@@ -138,37 +136,16 @@ Flickable {
       onAccepted: setup.submit()
     }
     Label {
-      visible: setup.keyVisible
+      visible: setup.keyVisible && (!setup.shortForm || (setup.engine && setup.engine.key === "unavailable"))
       text: setup.tr.t(setup.engine && setup.engine.key === "unavailable" ? "error.keyring" : "keyring")
       Layout.fillWidth: true
       wrapMode: Text.Wrap
       opacity: 0.76
     }
-    RowLayout {
+    ModelControls {
       visible: setup.local
-      Label {
-        Layout.fillWidth: true
-        text: setup.service.installing
-          ? setup.tr.t("downloading").arg(Commons.I18n.formatNumber(setup.service.downloaded / 1e6, 0)).arg(Commons.I18n.formatNumber(setup.service.bytes / 1e6, 0))
-          : setup.missing ? (setup.service.bytes > 0 ? setup.tr.t("downloadSize").arg(Commons.I18n.formatNumber(setup.service.bytes / 1e6, 0)) : setup.tr.t("loading"))
-          : setup.tr.t(setup.confirmRemove ? "confirmRemove" : "installed")
-        wrapMode: Text.Wrap
-      }
-      Tool {
-        visible: setup.confirmRemove && !setup.service.installing
-        label: setup.tr.t("cancel")
-        onClicked: setup.confirmRemove = false
-      }
-      Tool {
-        label: setup.tr.t(setup.service.installing ? "cancel" : setup.missing ? "download" : "remove")
-        enabled: !setup.missing || setup.service.bytes > 0
-        bordered: true
-        onClicked: {
-          if (setup.service.installing) setup.service.cancelInstall()
-          else if (setup.missing || setup.confirmRemove) setup.service.install(!setup.missing)
-          else setup.confirmRemove = true
-        }
-      }
+      models: setup.service.localModels
+      missing: setup.missing
     }
     RowLayout {
       Chooser {
@@ -191,6 +168,25 @@ Flickable {
         Layout.preferredWidth: 1
       }
     }
+    RowLayout {
+      Tool {
+        label: setup.tr.t("saveAudio")
+        selected: setup.service.settings.saveAudio
+        onClicked: setup.service.change({saveAudio: !setup.service.settings.saveAudio})
+      }
+      Ui.ToggleSwitch {
+        checked: setup.service.settings.saveAudio
+        trackHeight: Style.space(16)
+        onToggled: setup.service.change({saveAudio: !checked})
+      }
+      Label {
+        Layout.fillWidth: true
+        text: setup.tr.t("consent")
+        font.pixelSize: Style.font.bodySmall
+        wrapMode: Text.Wrap
+        opacity: 0.86
+      }
+    }
     Tool {
       id: start
       label: setup.tr.t("startListening")
@@ -200,7 +196,7 @@ Flickable {
       Layout.fillWidth: true
       Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
       Layout.preferredHeight: Style.space(setup.shortForm ? 30 : 36)
-      enabled: !!setup.engine && setup.service.ready && !setup.missing && !setup.service.installing && !setup.service.savingKey &&
+      enabled: !!setup.engine && setup.service.ready && !setup.missing && !setup.service.localModels.running && !setup.service.savingKey &&
                (!setup.keyVisible || secret.text.trim().length > 0)
       onClicked: setup.submit()
     }

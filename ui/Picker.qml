@@ -19,7 +19,7 @@ Controls.Popup {
   focus: true
   padding: Style.space(8)
   width: Math.min(desk.width - Style.space(12), Style.space(kind === "engine" ? 480 : 304))
-  height: Math.min(desk.height - Style.space(16), padding * 2 + fieldHeight + Math.min(8, Math.max(1, items.length)) * rowHeight)
+  height: Math.min(desk.height - desk.popupInset - Style.space(16), padding * 2 + fieldHeight + Math.min(8, Math.max(1, items.length)) * rowHeight)
   readonly property int fieldHeight: languages ? Style.space(42) : 0
   readonly property int rowHeight: Style.space(kind === "engine" ? 58 : 34)
   background: Rectangle {
@@ -51,7 +51,7 @@ Controls.Popup {
     search.clear()
     const point = control.mapToItem(desk, 0, 0)
     x = Math.min(desk.width - width - 6, Math.max(6, point.x + (Commons.I18n.rightToLeft ? control.width - width : 0)))
-    y = Math.max(6, Math.min(desk.height - height - 6, point.y + control.height + 3))
+    y = Math.max(6 + desk.popupInset, Math.min(desk.height - height - 6, point.y + control.height + 3))
     open()
     list.currentIndex = Math.max(0, items.findIndex(item => item.id === options[name]))
     list.positionViewAtIndex(list.currentIndex, ListView.Contain)

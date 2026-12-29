@@ -12,7 +12,7 @@ ShellRoot {
   Parley.Window {
     id: panel
     service: backend
-    Component.onCompleted: open(JSON.stringify({action: ["first", "empty", "history", "archive"].includes(scene.name) ? "open" : "start"}))
+    Component.onCompleted: open(JSON.stringify({action: ["first", "empty", "history", "archive", "speakers", "named"].includes(scene.name) ? "open" : "start"}))
   }
   function panes(item, result) {
     if (!item) return
@@ -57,7 +57,7 @@ ShellRoot {
         onRead: command => {
           if (command === "labels") {
             const text = []
-            scene.labels(panel.workspace, text)
+            scene.labels(panel.workspace.Window.window.contentItem, text)
             client.write(JSON.stringify(text) + "\n")
             client.flush()
             client.connected = false
@@ -80,12 +80,15 @@ ShellRoot {
         problem: backend.problem, notice: backend.notice, settings: backend.settings,
         setup: panel.workspace && panel.workspace.setup, page: panel.workspace && panel.workspace.page, fetching: backend.fetching,
         history: backend.sessions.length, panes: state, safe: Data.neutral("<img a='a'>"),
-        installed: backend.engine && backend.engine.available === null, progress: backend.downloaded,
-        installing: backend.installing})
+        installed: backend.engine && backend.engine.available === null, progress: backend.localModels.downloaded,
+        recording: backend.savingAudio, identifying: backend.speakers.running, fraction: backend.speakers.fraction,
+        downloading: backend.speakerModels.running, identified: backend.archive.identified,
+        available: backend.speakerModels.ready, audio: backend.archive.audio,
+        installing: backend.localModels.running})
     }
     function tools() {
       const buttons = []
-      scene.controls(panel.workspace, buttons)
+      scene.controls(panel.workspace.Window.window.contentItem, buttons)
       return JSON.stringify(buttons)
     }
     function update() {

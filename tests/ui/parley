@@ -63,13 +63,15 @@ data = home / "prefs"
 settings = dict(engine="openai-live", mode="translate", source="auto" if scene == "first" else "es",
                 target="en", mic=scene not in ("first", "empty"),
                 insights=scene == "insights", setupDone=scene != "first", textSize=16,
-                split=.5, layout="auto", showSource=True, showTarget=True, saveAudio=False)
+                split=.5, layout="auto", showSource=True, showTarget=True, saveAudio=scene in ("recording", "host-recording"))
 if data.exists():
     settings.update(json.loads(data.read_text()))
 
 
 def transcript(saved=False):
     yield dict(event("session.started", id=sessions[0]["id"], **settings), t=now)
+    if settings["saveAudio"] or (saved and scene in ("speakers", "named")):
+        yield event("audio", track="them", file="audio-them.wav", start=now, rate=16000)
     if not saved:
         yield event("state", state="listening")
         yield event("usage", seconds=740, cost=0.82)
@@ -121,17 +123,52 @@ elif args[0] == "key":
         (home / "saved").touch()
     emit(dict(provider=args[2], key="set"))
 elif args[0] == "setup":
+    model = home / ("installed" if args[1] == "local" else "voices")
     if "--status" in args:
-        emit(dict(ready=False, bytes=800000000, models="", runtime=""))
+        emit(dict(ready=model.exists(), bytes=800000000, models="", runtime=""))
     else:
         for i in range(10):
             emit(dict(type="progress", downloaded=i*80000000, bytes=800000000, file="sample"))
             time.sleep(.06)
         if "--remove" in args:
-            (home / "installed").unlink(missing_ok=True)
+            model.unlink(missing_ok=True)
         else:
-            (home / "installed").touch()
+            model.touch()
         emit(dict(type="done", ready="--remove" not in args))
+elif args[0] == "speakers":
+    result = home / (args[1] + ".json")
+    example = dict(v=1, tracks={"them": []}, segments={"1": 1, "2": 1, "5": 2, "6": 2, "13": 1, "14": 1}, names={})
+    if scene == "named" and not result.exists():
+        result.write_text(json.dumps(example))
+        (home / "voices").touch()
+    if "--show" in args:
+        if not result.exists():
+            sys.exit(3)
+        emit(json.loads(result.read_text()))
+    elif "--name" in args:
+        value = json.loads(result.read_text())
+        key = args[args.index("--name")+1]
+        name = sys.stdin.readline().strip()
+        if name:
+            value["names"][key] = name
+        else:
+            value["names"].pop(key, None)
+        result.write_text(json.dumps(value))
+        emit(value)
+    else:
+        if (home / "fail").exists():
+            emit(dict(type="error", code=(home / "fail").read_text(), detail=""))
+            sys.exit(1)
+        if not (home / "voices").exists():
+            emit(dict(type="error", code="not-set-up", detail=""))
+            sys.exit(1)
+        for i in range(10):
+            emit(dict(type="progress", done=i*60, total=600))
+            time.sleep(.08)
+            while (home / "hold").exists() and i == 4:
+                time.sleep(.02)
+        result.write_text(json.dumps(example))
+        emit(dict(type="done"))
 elif args[0] == "prompt":
     print("Read the latest transcript." + (" Follow along." if "--proactive" in args else ""))
 elif args[0] == "sessions":
@@ -177,7 +214,7 @@ elif args[0] == "engine":
             else:
                 settings.update(cmd)
             emit(event("config", id=sessions[0]["id"], **settings))
-            emit(event("segment", seg=100000, track="them", side="source", text="Una frase más."))
-    emit(event("session.ended", reason="stopped", saved=True, seconds=740, cost=.82))
+
+    emit(event("session.ended", reason="stopped", saved=True, complete=scene != "incomplete", seconds=740, cost=.82))
 else:
     sys.exit(2)

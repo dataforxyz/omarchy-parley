@@ -185,6 +185,105 @@ class Window(unittest.TestCase):
             self.assertIn("Line 32001", text[-1])
             self.assertIn("Recent text only", d.probe("labels"))
 
+    def test_audio_choice_and_indicator(self):
+        with display("empty") as d:
+            self.assertFalse(d.state()["settings"]["saveAudio"])
+            d.click("Setup")
+            self.assertIn("consent", " ".join(d.probe("labels")))
+            d.click("Save audio")
+            d.click("Start listening")
+            d.until(lambda s: s["phase"] == "listening" and s["recording"])
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.click("Copy entire pane")
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.keys("h", ctrl=True)
+            d.until(lambda s: s["page"] == "history")
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.click("Stop")
+            d.until(lambda s: s["phase"] == "idle" and not s["recording"])
+            self.assertNotIn("Saving audio", " ".join(d.probe("labels")))
+            self.assertFalse(any("saveAudio" in row.get("command", {}) for row in d.calls()))
+            self.assertTrue(json.loads((d.work / "prefs").read_text())["saveAudio"])
+
+    def test_audio_event(self):
+        with display() as d:
+            self.assertFalse(d.state()["recording"])
+            d.event("audio", track="them", file="audio-them.wav", start=time.time(), rate=16000)
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.event("state", state="paused")
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+        with display("archive") as d:
+            self.assertFalse(any(b["name"] == "Identify speakers" for b in d.tools()))
+
+    def test_identify_speakers(self):
+        with display("speakers") as d:
+            d.click("Identify speakers")
+            d.wait(lambda: any("800 MB" in label for label in d.probe("labels")))
+            self.assertNotIn("--yes", str(d.calls()))
+            d.click("Download")
+            d.until(lambda s: s["downloading"])
+            d.click("Cancel")
+            d.until(lambda s: not s["downloading"])
+            self.assertFalse((d.work / "voices").exists())
+            d.click("Download")
+            d.until(lambda s: s["available"])
+            d.click("Auto")
+            d.keys(text="2")
+            hold = d.work / "hold"
+            hold.touch()
+            d.keys("Return")
+            d.until(lambda s: s["identifying"] and s["fraction"] > 0)
+            self.assertIn({"args": ["speakers", "2026-06-24_090000", "--count", "2"]}, d.calls())
+            self.assertIn("Identifying", " ".join(d.probe("labels")))
+            d.click("Cancel")
+            d.until(lambda s: not s["identifying"])
+            self.assertFalse(d.state()["identified"])
+            hold.unlink()
+            d.click("Identify speakers")
+            d.click("Identify")
+            d.until(lambda s: s["identified"])
+            self.assertIn({"args": ["speakers", "2026-06-24_090000"]}, d.calls())
+            d.click("Copy entire pane")
+            self.assertIn("Speaker 1: ¿Cómo", d.clipboard())
+            self.assertIn("Speaker 2: ¿Podemos", d.clipboard())
+            self.assertIn("Them: Me gustaría", d.clipboard())
+            self.assertIn("Me: Ya terminamos", d.clipboard())
+
+    def test_rename_speaker(self):
+        with display("named", "920x594", theme="catppuccin-latte") as d:
+            d.until(lambda s: s["identified"])
+            for _ in range(20):
+                if any(b["focused"] and b["name"] == "Rename Speaker 1" for b in d.tools()):
+                    break
+                d.keys("Tab")
+            else:
+                self.fail("Speaker label is not keyboard accessible")
+            d.keys("Return")
+            d.keys(text="<Sol>")
+            d.keys("Return")
+            d.wait(lambda: sum(b["name"] == "Rename <Sol>" for b in d.tools()) >= 2)
+            self.assertNotIn("<Sol>", str(d.calls()) + d.log.read_text())
+            self.assertIn({"args": ["speakers", "2026-06-24_090000", "--name", "1"]}, d.calls())
+            d.click("Copy entire pane")
+            self.assertIn("<Sol>: ¿Cómo", d.clipboard())
+            d.keys("Escape")
+            d.until(lambda s: s["page"] == "history" and not s["fetching"])
+            d.keys("Return")
+            d.until(lambda s: s["page"] == "archive" and s["identified"])
+            d.click("Rename <Sol>")
+            d.keys("BackSpace", "Return")
+            d.wait(lambda: any(b["name"] == "Rename Speaker 1" for b in d.tools()))
+
+    def test_speaker_failure(self):
+        with display("named", "420x260", language="es") as d:
+            d.until(lambda s: s["identified"])
+            (d.work / "fail").write_text("no-audio")
+            d.click("Identificar voces")
+            d.click("Identificar")
+            d.until(lambda s: s["problem"] == "no-audio")
+            self.assertTrue(d.state()["identified"])
+            self.assertIn("No se encontró la grabación", " ".join(d.probe("labels")))
+
     def test_long_call(self):
         with display("long") as d:
             self.assertEqual(4200, d.state()["count"])
@@ -232,7 +331,7 @@ class Window(unittest.TestCase):
             self.assertGreater(state["settings"]["split"], .67)
             self.assertGreater(state["panes"][0]["width"], 650)
             d.keys("Left")
-            self.assertLess(d.state()["settings"]["split"], state["settings"]["split"])
+            d.until(lambda s: s["settings"]["split"] < state["settings"]["split"])
             x = d.state()["panes"][0]["width"] + 6
             for _ in range(2):
                 d.pointer(x, 265, "press button1", "release button1")

@@ -9,10 +9,11 @@ Item {
   required property var done
   property string input: ""
   property bool json: true
+  property bool sendInput: false
   property bool searching: false
   property int limit: 1048576
 
-  function finish(ok, output) {
+  function finish(ok, output, status) {
     const callback = done
     if (!callback) return
     done = null
@@ -23,16 +24,16 @@ Item {
       try { output = JSON.parse(output) }
       catch (err) { ok = false }
     }
-    callback(ok, ok ? output : null)
+    callback(ok, ok ? output : null, status)
   }
 
   Process {
     id: child
     command: request.argv
-    stdinEnabled: request.input !== ""
+    stdinEnabled: request.sendInput
     stdout: StdioCollector { id: result }
     onStarted: {
-      if (request.input) {
+      if (request.sendInput) {
         child.write(request.input + "\n")
         child.stdinEnabled = false
         request.input = ""
@@ -41,7 +42,7 @@ Item {
     onExited: (code, status) => {
       // The CLI returns [] and status 3 for a valid search with no matches.
       const success = code === 0 || (request.searching && code === 3 && result.text.trim() === "[]")
-      request.finish(success && status === 0 && result.text.length <= request.limit, result.text)
+      request.finish(success && status === 0 && result.text.length <= request.limit, result.text, code)
     }
   }
   Timer {

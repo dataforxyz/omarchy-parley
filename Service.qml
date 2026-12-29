@@ -18,6 +18,7 @@ Item {
   // A request can wait behind a slow stream handover. Keep it separate
   // from the device and provider that are actually handling audio.
   property bool confirmed: false
+  property bool savingAudio: false
   property var pending: ({})
   property bool configurationRefused: false
   readonly property var current: confirmed && active ? live.config : settings
@@ -54,7 +55,8 @@ Item {
     if (json) argv.push("--json")
     command.createObject(service, {
       argv: [executable].concat(argv),
-      done: callback, input, json, limit, searching: args[0] === "sessions" && args[1] === "search"
+      done: callback, input, sendInput: !!input || args.includes("--name"), json, limit,
+      searching: args[0] === "sessions" && args[1] === "search"
     })
   }
 
@@ -196,6 +198,7 @@ Item {
   function launch() {
     if (!starting || active || engineProcess.running) return
     confirmed = false
+    savingAudio = settings.saveAudio
     pending = ({})
     configurationRefused = false
     active = true
@@ -227,6 +230,7 @@ Item {
     stopTimeout.stop()
     killTimeout.stop()
     active = false
+    savingAudio = false
     stopping = false
     if (failed && !problem) problem = "crashed"
     phase = failed || (problem && ended) ? "error" : "idle"
@@ -270,6 +274,7 @@ Item {
         !Data.code(e.source) || !Data.code(e.target) || typeof e.mic !== "boolean") return
     if (e.type === "session.started") {
       live.reset()
+      if (typeof e.saveAudio === "boolean") savingAudio = e.saveAudio
       sessionId = e.id
       began = e.t
       elapsed = Math.max(0, Math.floor(Date.now() / 1000 - began))
@@ -299,6 +304,9 @@ Item {
     case "session.started":
     case "config":
       configuration(e)
+      break
+    case "audio":
+      if (e.track === "them" || e.track === "me") savingAudio = true
       break
     case "partial":
     case "segment":
@@ -400,6 +408,7 @@ Item {
       if (end === service.events.length) {
         service.cancelQuery()
         if (service.archive.incomplete) service.report("incomplete")
+        if (service.archive.audio) service.speakers.load(service.archivedId)
         service.archiveReady()
       }
     }
@@ -421,13 +430,14 @@ Item {
       }
       const lines = rows.filter(e => Data.validEvent(e) && e.type === "segment" &&
           e.side === side && Data.segment(e)).sort(Data.compare)
-      copy(lines.map(e => withSpeakers && archive.speakers ?
-          strings.t("speakerLine").arg(strings.t(e.track)).arg(e.text) : e.text).join("\n\n"))
+      copy(lines.map(e => withSpeakers && archive.labels ?
+          archive.line(e.track, e.seg, e.text, strings) : e.text).join("\n\n"))
     }, "", true, 33554432)
   }
 
   function removeSession(id, query) {
     if (!Data.validId(id) || (active && sessionId === id)) return
+    if (speakers.running && speakers.session === id) speakers.cancel()
     run(["sessions", "delete", id], ok => {
       if (!ok) {
         problem = "history"
@@ -447,49 +457,7 @@ Item {
     }, "", false)
   }
 
-  property double bytes: 0
-  property double downloaded: 0
-  property bool installing: false
-  property bool cancelled: false
-  property bool completed: false
-
-  function checkLocal() {
-    run(["setup", "local", "--status"], (ok, value) => {
-      if (ok && value && Number.isFinite(value.bytes) && value.bytes > 0) bytes = value.bytes
-      else problem = "local"
-    })
-  }
-
-  function install(remove) {
-    if (installing || active || (!remove && !bytes)) return
-    installing = true
-    cancelled = false
-    completed = false
-    downloaded = 0
-    problem = ""
-    localProcess.command = [executable, "setup", "local"].concat(remove ? ["--remove"] : [], ["--yes", "--json"])
-    localProcess.running = true
-  }
-  function cancelInstall() {
-    cancelled = true
-    localProcess.signal(15)
-  }
-  Process {
-    id: localProcess
-    stdout: SplitParser {
-      onRead: line => {
-        if (line.length > 16384) return
-        let e
-        try { e = JSON.parse(line) } catch (err) { return }
-        if (e && e.type === "progress" && Number.isFinite(e.downloaded) && e.downloaded >= 0)
-          service.downloaded = e.downloaded
-        if (e && e.type === "done") service.completed = true
-      }
-    }
-    onExited: (code, status) => {
-      service.installing = false
-      if (!service.cancelled && (code || status || !service.completed)) service.problem = "local"
-      service.refreshEngines()
-    }
-  }
+  readonly property ModelSetup localModels: ModelSetup { service: service; kind: "local" }
+  readonly property ModelSetup speakerModels: ModelSetup { service: service; kind: "speakers" }
+  readonly property Speakers speakers: Speakers { service: service }
 }

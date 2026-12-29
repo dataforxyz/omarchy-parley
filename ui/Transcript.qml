@@ -1,4 +1,5 @@
 import QtQuick
+import qs.Commons as Commons
 import "Data.js" as Data
 
 QtObject {
@@ -79,14 +80,47 @@ QtObject {
   readonly property Stream source: Stream {}
   readonly property Stream target: Stream {}
   readonly property ListModel notes: ListModel {}
+  property bool audio: false
+  property var identities: ({})
+  readonly property bool identified: !!identities.segments
+  readonly property bool labels: speakers || identified
   property bool speakers: false
   property bool incomplete: false
   property var config: ({})
+
+  function applyNames(value) {
+    if (value && value.v === 1 && value.segments && typeof value.segments === "object" &&
+        value.names && typeof value.names === "object") identities = value
+  }
+
+  function number(track, seg) {
+    if (!identified || track !== "them") return 0
+    const n = identities.segments[seg]
+    return Number.isSafeInteger(n) && n > 0 ? n : 0
+  }
+
+  function name(n) {
+    const text = identified && identities.names[n]
+    return typeof text === "string" ? text.slice(0, 256) : ""
+  }
+
+  function label(track, seg, tr) {
+    const n = number(track, seg)
+    if (!n) return tr.t(track)
+    return name(n) || tr.t("speaker").arg(Commons.I18n.formatNumber(n))
+  }
+
+  function line(track, seg, words, tr) {
+    const who = label(track, seg, tr)
+    return tr.t("speakerLine").replace(/%[12]/g, k => k === "%1" ? who : words)
+  }
 
   function reset() {
     source.reset()
     target.reset()
     notes.clear()
+    audio = false
+    identities = ({})
     speakers = false
     incomplete = false
     config = ({})
@@ -101,6 +135,8 @@ QtObject {
     } else if (e.type === "session.started" || e.type === "config") {
       config = Data.settings(e)
       if (e.mic === true) speakers = true
+    } else if (e.type === "audio" && e.track === "them") {
+      audio = true
     } else if (e.type === "session.ended") {
       incomplete = e.complete === false
     } else if (e.type === "insight" && typeof e.text === "string" && e.text.length <= 4096) {
