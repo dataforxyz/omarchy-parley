@@ -16,6 +16,8 @@ class EngineInfo:
     provider: str | None = None            # keyring account, e.g. "openai"; None needs no key
     rate: int = 24000                      # mono PCM16 sample rate the engine wants
     notes: tuple[str, ...] = ()
+    source_modes: tuple[str, ...] = ("transcribe", "translate")  # modes where `source` is used
+    reports_sent: bool = False             # calls out.sent() instead of paying for all audio read
 
 
 @dataclass(frozen=True)
@@ -42,12 +44,29 @@ class Output(Protocol):
     def text(self, side: str, delta: str, lang: str | None = None) -> None:
         """Streaming text exactly as it arrived. The core joins, spaces and segments it."""
 
+    def turn(self, side: str, turn: str, text: str, final: bool = False,
+             lang: str | None = None) -> None:
+        """The whole text so far of one provider turn, replacing what it said before.
+
+        `turn` is the provider's id. The final text is authoritative, even when empty.
+        """
+
     def phrase(self, start: float, end: float, source: str | None = None,
                target: str | None = None, lang: str | None = None) -> None:
         """A finished phrase. Source and target given together are saved as a matching pair."""
 
     def warning(self, code: str, detail: str = "") -> None:
-        """A problem worth showing that does not stop this connection, such as "overloaded"."""
+        """A problem worth showing that does not stop this connection.
+
+        "overloaded" when skipping audio to keep up, "missed" when speech may have been lost.
+        """
+
+    def sent(self, seconds: float) -> None:
+        """Audio uploaded and paid for. Only for engines with `reports_sent`."""
+
+    def handover(self) -> None:
+        """This connection must end soon. The core ends `audio` here and starts another run()
+        that continues from the very next chunk, while this one drains as usual."""
 
 
 class Engine(Protocol):
@@ -62,5 +81,7 @@ class Engine(Protocol):
         """One connection. `audio` yields 100 ms chunks in real time, silence included.
 
         When `audio` ends, flush, deliver the last words and return within 8 seconds.
-        Raise EngineError on failure. On cancellation, close at once and leave nothing running.
+        Raise EngineError on failure, including when the last words may not have arrived.
+        Two runs of one track can overlap while one drains, so keep no state between runs.
+        On cancellation, close at once and leave nothing running.
         """

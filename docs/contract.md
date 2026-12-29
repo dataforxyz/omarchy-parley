@@ -24,8 +24,9 @@ agents, terminal ───── bin/parley tail | follow | insight | sessions .
 |---|---|
 | `$XDG_CONFIG_HOME/parley/settings.json` | settings, written only by `parley settings set` |
 | `$XDG_DATA_HOME/parley/sessions/<id>/events.jsonl` | durable events, append-only |
-| `$XDG_DATA_HOME/parley/sessions/<id>/transcript.txt` | readable text, append-only |
-| `$XDG_DATA_HOME/parley/sessions/<id>/audio-<track>.wav` | only if saving audio is on (milestone 6) |
+| `$XDG_DATA_HOME/parley/sessions/<id>/transcript.txt` | readable text, appended while live, rewritten in order of speech when the session ends |
+| `$XDG_DATA_HOME/parley/sessions/<id>/audio-<track>.wav` | only if saving audio is on, see [Saved audio](#saved-audio-and-speakers) |
+| `$XDG_DATA_HOME/parley/sessions/<id>/speakers.json` | only after identifying speakers |
 | `$XDG_DATA_HOME/parley/models/`, `.../runtime/` | local engine only |
 | `$XDG_RUNTIME_DIR/parley/engine.lock`, `control.sock` | single instance lock, control socket |
 
@@ -45,17 +46,18 @@ One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix s
 | `partial` | stdout | `seg`, `track`, `side`, `text`: the whole text so far for this segment, replacing the previous one |
 | `segment` | both | `seg`, `track`, `side`, `text`, `start`, `end`, optional `pair`, `lang`: final text, replaces the partial with the same `seg` |
 | `insight` | both | `id`, `text`, `from` |
-| `usage` | stdout, about every 5 s | `seconds` (audio sent), `cost` (USD estimate or null) |
+| `usage` | stdout, about every 5 s | `seconds` (audio sent, all tracks), `duration` (session length by the clock), `cost` (USD estimate or null) |
+| `audio` | both | `track`, `file`, `start`, `rate`: a saved recording, once per track |
 | `error` | both | `code`, `detail` (short, key-free), `fatal` |
-| `session.ended` | both | `reason`: `stopped`, `error`, `shell-closed`; `saved` (bool), `seconds`, `cost` |
+| `session.ended` | both | `reason`: `stopped`, `error`, `shell-closed`; `saved` (bool), `complete` (false if words may be missing from the end), `seconds`, `duration`, `cost` |
 
-`seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s.
+`seg` is unique in a session. A segment is finalised at a sentence end or a pause, and never runs past about 20 s. **Events are in the order they were finished, not spoken.** Anything that shows or prints a conversation orders segments by `start`, then `seg`. Sessions are ordered by the `t` of `session.started`, then id, never by id alone.
 
-Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `overloaded` (never fatal: the engine is skipping audio to keep up), `internal`.
+Error `code` values (the UI translates these; `detail` is only extra): `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running`, `overloaded` (never fatal: the engine is skipping audio to keep up), `missed` (never fatal: some speech may be missing), `internal`. Speech is never dropped without one of these last two.
 
 ## Engine process stdin
 
-`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts only the streams it affects, inside the same session: changing `mic` alone leaves the `them` track running). `configure` also takes `"insights":bool`, which applies at once and restarts nothing. A change that cannot work (no key, not set up, unsupported language) is refused: a non-fatal `error`, then a `config` event with the settings still in use, and captions carry on. `configure` affects the live session only; the caller saves the setting separately, `{"cmd":"insight","text":…,"from":…}`.
+`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts only the streams it affects, inside the same session: changing `mic` alone leaves the `them` track running). `configure` also takes `"insights":bool`, which applies at once and restarts nothing. A change that cannot work (no key, not set up, unsupported language) is refused: a non-fatal `error`, then a `config` event with the settings still in use, and captions carry on. `"mic":false` stops the recorder at once, before anything else in progress, and the `config` event confirms it; a pending change never brings it back. A replacement for a running stream starts recording before the old one stops, cut at one moment so that nothing is lost or repeated, and the old one drains meanwhile. `source` restarts nothing when the mode is not in the engine's `source_modes`. `configure` affects the live session only; the caller saves the setting separately, `{"cmd":"insight","text":…,"from":…}`.
 
 The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, settings in use, `usage`, and current `partials`.
 
@@ -87,15 +89,17 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 | `engine` | the engine process | core |
 | `listen [--engine --mode --source --target --mic --device]` | same, in a terminal, without the shell | core |
 | `stop`, `status` | through the control socket | core |
-| `open`, `start` | `omarchy-shell shell summon dataforxyz.parley '{"action":"open"/"start"}'` | core |
+| `open`, `start` | `omarchy-shell shell summon dataforxyz.parley '{"action":"open"/"start"}'`; anything but `ok` is a failure that says how to enable the plugin | core |
 | `settings [get [KEY] / set KEY=VALUE…]` | | core |
 | `engines` | every engine's info, languages, key status, cost | core |
 | `key status/set/clear PROVIDER` | keyring, `service=parley account=<provider>`; `set` reads stdin only | core |
-| `sessions [list/show ID/search TEXT/delete ID…]` | | core |
+| `sessions [list/show ID/search TEXT/delete ID…]` | `search -` reads the text from stdin | core |
 | `setup local [--status / --remove]` | local engine download or removal, asks first unless `--yes` | local |
 | `tail [--seconds N / --lines N]` | latest transcript, including current partials when live | agent |
 | `follow [--session ID]` | prints segments as they arrive, waits for the next session if none | agent |
-| `insight TEXT [--from NAME]` | posts to the live session | agent |
+| `insight TEXT [--from NAME]` | posts to the live session; `insight -` reads one line from stdin | agent |
+| `setup speakers [--status / --remove]` | speaker models, same rules and output as `setup local` | local |
+| `speakers ID [--count N] [--json]`, `speakers ID --name N=NAME` | identify or name the speakers in a saved recording | local |
 | `prompt [--proactive]` | prints the ready-to-paste agent prompt | agent |
 | `mcp` | stdio MCP server | agent |
 
@@ -110,7 +114,7 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 - `parley engines --json`: a list of objects with every `EngineInfo` field under its Python name, plus `available` (null or an error code) and `key` (`set`, `missing`, `unavailable`, or null when no key is needed).
 - `parley key … --json`: `{"provider":…,"key":…}`, never the key itself.
 - `parley settings get/set --json`: the whole settings object, or the value for `get KEY`.
-- `parley sessions list/search --json`: a list of `{id, t, live, engine, mode, source, target, mic, preview, seconds, cost}`. `show --json`: a list of events.
+- `parley sessions list/search --json`: a list of `{id, t, live, engine, mode, source, target, mic, preview, seconds, duration, cost}`. Older sessions have no `duration`; readers fall back to `seconds`. `show --json`: a list of events.
 
 - `parley setup local --status --json`: `{"ready":bool,"bytes":<total download>,"runtime":<path>,"models":<path>}`.
 - `parley setup local --yes --json`: lines of `{"type":"progress","downloaded":N,"bytes":N,"file":…}`, then `{"type":"done","ready":true}` or `{"type":"error","detail":…}`. SIGTERM cancels it, and running it again resumes or restarts safely. `--remove --yes --json` ends with `{"type":"done","ready":false}` or an error.
@@ -120,15 +124,24 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 `engine/parley/engines/base.py` is the interface. One file per engine in that folder, found automatically. The core owns capture, silence, reconnecting, segmenting, cost and saving. An engine owns one connection: `run()` is one connection from connect to drained close, and is called again after a pause, a drop or a configure.
 
 - `out.warning(code, detail)` reports a non-fatal problem as an `error` event with `fatal: false`, without reconnecting. The core passes on each code at most once every 30 s.
+- `out.turn(side, id, text, final)` is for providers that revise. The core shows it as one replaceable partial and saves only the final text. `out.text` stays for append-only streams.
+- `out.handover()` is for a connection that must end soon, such as at a provider's session limit.
+- A raised `EngineError` while draining, or a drain cut off by the deadline, gives a `missed` warning and `complete: false`.
 - An engine may define `async def aclose()`. The core awaits it once, for at most 3 s, after all its `run()` calls have ended: at session exit and when switching to another engine. A later `run()` must still work. Engines must also clean up by themselves if the process is killed.
 
 - `vad.py` (core) offers `async def phrases(audio, rate, max_seconds=7.0, min_silence=0.45) -> AsyncIterator[Phrase]` with `Phrase(pcm: bytes, start: float, end: float)`, no third-party packages.
 - `ws.py` (cloud) offers a small asyncio WebSocket client: TLS verified, `connect(url, headers) `, `send(str)`, async iteration over text messages, `close()`, `HandshakeError(status, body)`. `http.py` (cloud) offers `async def post(...)` with timeout and size limits.
 - Test servers: `PARLEY_OPENAI_BASE` and `PARLEY_GOOGLE_BASE` override the API base, and are accepted only when the host is loopback.
 
+## Saved audio and speakers
+
+Off by default. With `saveAudio` on, the core also writes what it records, one file per track: `audio-them.wav` and `audio-me.wav`, 16 kHz mono PCM16, 0600. Sample `n` was heard at `start + n / rate`, where `start` is Unix seconds from the `audio` event. Pauses and lost devices are left as holes in the file, so times stay true and silence takes no disk space. The header may be stale after a crash, so readers go by the size of the file. Turning the microphone off ends its recording at once too. `configure` does not take `saveAudio`; it applies from the next session. Deleting a session deletes its audio.
+
+`speakers.json`: `{"v":1,"tracks":{"them":[{"start":…,"end":…,"speaker":1}, …]},"segments":{"<seg>":1},"names":{"1":"Ana"}}`, written atomically, 0600. Times are Unix seconds. `segments` gives the best speaker for each source and target segment of that track, and leaves out the ones that are unclear. Everything runs on this computer.
+
 ## Shell plugin
 
-`Service.qml` (kind `service`) owns the engine Process and all live state. `Window.qml` (kind `panel`) is a `FloatingWindow`. `BarWidget.qml` (kind `bar-widget`). `keepLoaded: true`. `open(payloadJson)` accepts `{"action":"open"|"start"}`; opening an open window focuses it, and never starts a second capture. Text goes to child processes as separate arguments or stdin, never through a shell string. Keys go only through stdin.
+`Service.qml` (kind `service`) owns the engine Process and all live state. `Window.qml` (kind `panel`) is a `FloatingWindow`. `BarWidget.qml` (kind `bar-widget`). `keepLoaded: true`. `open(payloadJson)` accepts `{"action":"open"|"start"}`; opening an open window focuses it, and never starts a second capture. **The microphone control shows what the engine reports, not what was asked for:** it is off only once the engine has confirmed that. Settings are read again before a start, and the settings in `session.started` win over the ones on screen. Text goes to child processes as separate arguments or stdin, never through a shell string. Keys go only through stdin.
 
 ## Ownership while building in parallel
 
