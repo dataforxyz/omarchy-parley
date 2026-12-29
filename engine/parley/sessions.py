@@ -6,6 +6,7 @@ import shutil
 import socket
 import stat
 import time
+import uuid
 import unicodedata
 from collections import deque
 from contextlib import ExitStack, contextmanager
@@ -31,6 +32,11 @@ def readable(event):
     who = "Me" if event["track"] == "me" else "Them"
     label = "Original" if event["side"] == "source" else "Translation"
     return f'[{when}] {who} · {label} ({clean(event["lang"])})  {clean(event["text"])}'
+
+
+def ordered(events):
+    rows = (e for e in events if e["type"] in ("segment", "insight"))
+    return sorted(rows, key=lambda e: (e.get("start", e["t"]), e.get("seg", 0)))
 
 
 def request(command: dict) -> dict:
@@ -95,6 +101,24 @@ class Journal:
         self.log.write(json.dumps(event, ensure_ascii=False) + "\n")
         if kind in ("segment", "insight"):
             self.transcript.write(readable(event) + "\n")
+
+        elif kind == "session.ended":
+            self._reorder()
+
+    def _reorder(self):
+        # Publish a complete transcript in a single rename. A crash leaves the
+        # original append-only file readable until its replacement is ready.
+        temp = uuid.uuid4().hex
+        with _append(self.directory, temp) as output:
+            try:
+                for item in ordered(events(self.id)):
+                    output.write(readable(item) + "\n")
+                output.flush()
+                os.replace(temp, paths.TRANSCRIPT,
+                           src_dir_fd=self.directory, dst_dir_fd=self.directory)
+            except Exception:
+                os.unlink(temp, dir_fd=self.directory)
+                raise
 
     def close(self):
         for file in (self.log, self.transcript):
@@ -162,8 +186,9 @@ def _summary(session_id, live, query):
     if active:
         usage = live["usage"]
     fields = {k: first.get(k) for k in ("t", "engine", "mode", "source", "target", "mic")}
+    seconds = usage.get("seconds", 0)
     return dict(fields, id=session_id, live=active, preview=preview or "",
-                seconds=usage.get("seconds", 0), cost=usage.get("cost"))
+                seconds=seconds, duration=usage.get("duration", seconds), cost=usage.get("cost"))
 
 
 def list_sessions(search="") -> list:
@@ -177,4 +202,4 @@ def list_sessions(search="") -> list:
             summary = _summary(item.name, live, search.casefold())
             if summary:
                 result.append(summary)
-    return sorted(result, key=lambda s: s["t"], reverse=True)
+    return sorted(result, key=lambda s: (s["t"], s["id"]), reverse=True)

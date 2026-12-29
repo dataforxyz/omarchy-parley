@@ -43,13 +43,17 @@ class _Stream:
 
 
 class Segments:
-    """One Output per track. Both counters are shared for the entire session."""
+    """One Output per connection. Both counters are shared for the entire session."""
 
-    def __init__(self, config: EngineConfig, emit, ready, seg_ids, pair_ids, warning=None):
+    def __init__(self, config: EngineConfig, emit, ready, seg_ids, pair_ids,
+                 warning=None, handover=None, sent=None):
         self.track = config.track
         self.emit = emit
         self.ready = ready
         self.warning = warning
+        self.handover = handover
+        self.sent = sent
+        self.turns = {}
         self.seg_ids = seg_ids
         self.pair_ids = pair_ids
         self.streams = {"source": _Stream(config.source), "target": _Stream(config.target)}
@@ -66,6 +70,29 @@ class Segments:
         for side, stream in self.streams.items():
             if not due_only or now - stream.last >= 2 or now - stream.start >= 20:
                 self._finish(side, stream)
+
+        if not due_only:
+            for (side, _), stream in self.turns.items():
+                self._finish(side, stream)
+            self.turns.clear()
+
+    def turn(self, side, turn, text, final=False, lang=None):
+        key = (side, turn)
+        now = time.time()
+        if key not in self.turns:
+            if not text.strip():
+                return
+            self.turns[key] = _Stream(self.streams[side].lang, seg=next(self.seg_ids), start=now)
+        stream = self.turns[key]
+        stream.lang = lang or stream.lang
+        stream.text, stream.last = text.strip(), now
+        if final and stream.text:
+            self._finish(side, stream)
+        else:
+            # An empty revision withdraws an earlier partial without saving it.
+            self.emit("partial", seg=stream.seg, track=self.track, side=side, text=stream.text)
+        if final:
+            del self.turns[key]
 
     def text(self, side: str, delta: str, lang: str | None = None):
         if not delta:

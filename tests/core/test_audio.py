@@ -54,16 +54,23 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
             steady.receive(noise)
         self.assertEqual(states, ["paused"])
 
-    async def test_skip_backlog_and_stale(self):
-        feed = Feed(self.fail)
+    async def test_backlog_and_stale_warnings(self):
+        warnings = []
+        feed = Feed(self.fail, warning=warnings.append)
         with patch("parley.audio.time.monotonic", return_value=1):
             for _ in range(50):
                 feed.receive(bytes(3200))
-        self.assertEqual(feed.queue.qsize(), 30)
+            self.assertEqual(feed.queue.qsize(), 50)
+            for _ in range(251):
+                feed.receive(b"\xff\x03" * 1600)
+        self.assertEqual(feed.queue.qsize(), 300)
+        self.assertEqual(warnings, ["missed"])
         feed.receive(b"\xff\x03")
-        stream = chunks(feed.queue, lambda: None)
+        warnings.clear()
+        stream = chunks(feed.queue, lambda: None, warning=warnings.append)
         feed.end()
         self.assertEqual([block async for block in stream], [b"\xff\x03"])
+        self.assertIn("missed", warnings)
 
 
 class Devices(PrivateAudio, unittest.IsolatedAsyncioTestCase):

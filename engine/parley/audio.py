@@ -3,6 +3,7 @@ import asyncio
 import os
 import sys
 import time
+from array import array
 from collections import deque
 from contextlib import asynccontextmanager
 
@@ -29,7 +30,8 @@ from .vad import rms
 _MUTE = 300     # 30 seconds, in 100 ms chunks
 _PAUSE = 1200   # 2 minutes
 _PREROLL = 10
-_BACKLOG = 30
+_BACKLOG = 300  # 30 seconds, in 100 ms chunks
+RATE = 48000  # one hardware stream for 24 and 16 kHz consumers
 _SILENCE = 32
 
 
@@ -108,11 +110,11 @@ async def capture(track, rate, fixed, receive):
 class Feed:
     """One bounded queue per uninterrupted stretch of audio, across reconnects."""
 
-    def __init__(self, state, noisy=False):
+    def __init__(self, state, noisy=False, warning=None):
         self.state = state
         # A microphone is never digitally silent, so follow the room's own noise.
         self.levels = deque(maxlen=300) if noisy else None
-        self.changed = asyncio.Event()
+        self.warning = warning
         self.queue = None
         self.quiet = 0
         self.lead = deque(maxlen=_PREROLL)
@@ -132,7 +134,6 @@ class Feed:
         if self.queue is not None:
             self.queue.put_nowait(None)
             self.queue = None
-            self.changed.set()
 
     def receive(self, block):
         if block is None:
@@ -151,7 +152,6 @@ class Feed:
             return
         if self.queue is None:
             self.queue = asyncio.Queue()
-            self.changed.set()
         while self.lead:
             self.enqueue(self.lead.popleft())
         self.enqueue((now, block))
@@ -159,12 +159,31 @@ class Feed:
     def enqueue(self, item):
         if self.queue.qsize() >= _BACKLOG:
             self.queue.get_nowait()
+            if self.warning:
+                self.warning("missed")
         self.queue.put_nowait(item)
 
 
-async def chunks(queue, count):
+def convert(block, rate):
+    """Downsample one 100 ms capture block, averaging adjacent input samples."""
+    if rate == RATE:
+        return block
+    samples = memoryview(block).cast("h")
+    it = iter(samples)
+    if rate == 16000:
+        output = ((a + b + c) // 3 for a, b, c in zip(it, it, it))
+    elif rate == 24000:
+        output = ((a + b) // 2 for a, b in zip(it, it))
+    else:
+        output = (samples[i * RATE // rate] for i in range(rate // 10))
+    return array("h", output).tobytes()
+
+
+async def chunks(queue, count, warning=None, rate=RATE):
     while (item := await queue.get()) is not None:
         timestamp, block = item
         if time.monotonic() - timestamp < _BACKLOG / 10:
             count()
-            yield block
+            yield convert(block, rate)
+        elif warning:
+            warning("missed")

@@ -47,8 +47,16 @@ def _control(args):
 
 def _summon(args):
     payload = json.dumps({"action": args.command}, separators=(",", ":"))
-    result = subprocess.run(["omarchy-shell", "shell", "summon", paths.PLUGIN_ID, payload])
-    return int(result.returncode != 0)
+    try:
+        result = subprocess.run(["omarchy-shell", "shell", "summon", paths.PLUGIN_ID, payload],
+                                capture_output=True, timeout=10)
+        if not result.returncode and result.stdout.strip() == b"ok":
+            return 0
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    print("Install or enable Parley in the Omarchy plugin settings, then try again.",
+          file=sys.stderr)
+    return 1
 
 
 def _settings(args):
@@ -157,11 +165,16 @@ def _sessions(args):
         if args.json:
             print(json.dumps(result))
         else:
-            for item in result:
-                if item["type"] in ("segment", "insight"):
-                    print(sessions.readable(item))
+            for item in sessions.ordered(result):
+                print(sessions.readable(item))
     else:
-        result = sessions.list_sessions(getattr(args, "text", ""))
+        query = getattr(args, "text", "")
+        if query == "-":
+            raw = sys.stdin.buffer.read(65537)
+            if len(raw) > 65536:
+                return 2
+            query = raw.decode("utf-8").removesuffix("\n")
+        result = sessions.list_sessions(query)
         if args.json:
             print(json.dumps(result))
         else:

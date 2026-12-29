@@ -18,107 +18,175 @@ from .segments import Segments
 _DRAIN = 8
 _FATAL = {"bad-key", "no-credit", "unsupported-language", "no-key", "not-set-up"}
 _CODES = _FATAL | {"internal", "rate-limited", "network", "no-audio-device",
-                   "engine-refused", "overloaded", "already-running"}
+                   "engine-refused", "overloaded", "missed", "already-running"}
 
 
 def event(kind, **fields):
     return {"v": 1, "type": kind, "t": time.time(), **fields}
 
 
+class Connection:
+    """One provider run. A retiring connection can still deliver captions."""
+
+    def __init__(self, track):
+        self.track = track
+        session = track.session
+        cfg = session.current
+        self.engine = session.engine
+        self.config = EngineConfig(cfg["mode"], cfg["source"], cfg["target"], track.name, session.key)
+        self.queue = track.feed.queue
+        self.started = time.monotonic()
+        self.read = False
+        self.timer = None
+        self.output = Segments(self.config, session.emit, self.ready, session.seg_ids,
+                               session.pair_ids, session.warning, self.handover, self.sent)
+        session.runs.add(self)
+        self.task = asyncio.create_task(self.run())
+        self.task.add_done_callback(self.finished)
+
+    def ready(self):
+        if self.track.active is self:
+            self.track.set_state("listening")
+
+    def sent(self, seconds):
+        session = self.track.session
+        session.seconds += seconds
+        price = self.engine.info.cost_per_hour[self.config.mode]
+        if price is not None:
+            session.cost += seconds * price / 3600
+
+    def count(self):
+        self.read = True
+        if not self.engine.info.reports_sent:
+            self.sent(.1)
+
+    def handover(self):
+        if self.track.active is self:
+            self.track.replace(handover=True)
+
+    def drain(self):
+        self.timer = asyncio.get_running_loop().call_later(_DRAIN, self.force)
+
+    def force(self):
+        if self.task.cancel():
+            self.track.session.warning("missed", self.track.name)
+
+    async def run(self):
+        try:
+            chunks = audio.chunks(self.queue, self.count, self.track.session.warning,
+                                  self.engine.info.rate)
+            await self.engine.run(self.config, chunks, self.output)
+        except EngineError as exc:
+            return exc
+        except OSError:
+            return EngineError("network")
+        except Exception:
+            # Never expose arbitrary exception messages from a provider.
+            return EngineError("internal")
+
+    def finished(self, task):
+        session = self.track.session
+        failure = EngineError("internal") if task.cancelled() else task.result()
+        self.output.flush()
+        session.runs.remove(self)
+        if self.timer:
+            self.timer.cancel()
+            if failure or self.queue.qsize() > 1:
+                session.warning("missed", self.track.name)
+        else:
+            if self.read:
+                session.warning("missed", self.track.name)
+            self.track.dropped(failure or EngineError("network"), self.started)
+        if self.engine is not session.engine:
+            session.retire(self.engine)
+
+
 class Track:
+    """A recorder's lifetime is independent of provider changes and drains."""
+
     def __init__(self, session, name, device):
         self.session = session
         self.name = name
         self.state = "starting"
         self.code = None
-        self.closing = False
-        self.deadline = None
-        self.engine = session.engine
-        cfg = session.current
-        self.config = EngineConfig(cfg["mode"], cfg["source"], cfg["target"], name, session.key)
-        self.price = self.engine.info.cost_per_hour[self.config.mode]
-        self.feed = audio.Feed(self.set_state, noisy=name == "me")
-        self.output = Segments(self.config, session.emit, self.ready, session.seg_ids,
-                               session.pair_ids, session.warning)
-        self.capture = asyncio.create_task(audio.capture(
-            name, self.engine.info.rate, device, self.feed.receive))
-        self.stream = asyncio.create_task(self.connect())
-        for task in (self.capture, self.stream):
-            task.add_done_callback(self.finished)
+        self.stopped = False
+        self.active = self.retry = None
+        self.delay = .5
+        self.feed = audio.Feed(self.set_state, noisy=name == "me", warning=session.warning)
+        self.capture = asyncio.create_task(audio.capture(name, audio.RATE, device, self.receive))
+        self.capture.add_done_callback(self.finished)
 
     def finished(self, task):
-        if not self.closing and not self.session.reason:
+        if not self.stopped:
             self.session.error("internal", self.name, fatal=True)
 
     def set_state(self, state, code=None):
-        if self.closing or (state, code) == (self.state, self.code):
+        if self.stopped or (state, code) == (self.state, self.code):
             return
-        if self.deadline and self.feed.queue is None:
-            # The recorder is still watching for sound or a new device. Put
-            # the same limit on this connection's drain as on a full stop.
-            self.deadline.reschedule(asyncio.get_running_loop().time() + _DRAIN)
         if code:
             self.session.error(code, self.name)
         self.state, self.code = state, code
         self.session.refresh_state(code)
 
-    def ready(self):
-        if self.feed.queue is not None:
-            self.set_state("listening")
+    def receive(self, block):
+        if self.stopped:
+            return
+        previous = self.feed.queue
+        self.feed.receive(block)
+        if self.feed.queue is None:
+            self.disconnect(previous)
+        elif self.active is None and self.retry is None:
+            self.replace()
 
-    def count(self):
-        self.session.blocks += 1
-        if self.price is not None:
-            self.session.cost += self.price / 36000
+    def replace(self, handover=False):
+        if self.retry:
+            self.retry.cancel()
+            self.retry = None
+        if self.feed.queue is None:
+            return
+        old = self.active
+        if old:
+            self.feed.queue = asyncio.Queue()
+            if handover:
+                # A provider limit applies now, even with a backlog of unread chunks.
+                while not old.queue.empty():
+                    self.feed.queue.put_nowait(old.queue.get_nowait())
+        if self.state == "paused":
+            self.set_state("starting")
+        self.active = Connection(self)
+        if old:
+            old.queue.put_nowait(None)
+            old.drain()
 
-    async def connect(self):
-        delay = 0.5
-        while not self.closing:
-            self.feed.changed.clear()
-            queue = self.feed.queue
-            if queue is None:
-                await self.feed.changed.wait()
-                continue
-            if self.state == "paused":
-                self.set_state("starting")
-            started = time.monotonic()
-            try:
-                async with asyncio.timeout(None) as self.deadline:
-                    await self.engine.run(self.config, audio.chunks(queue, self.count), self.output)
-                failure = EngineError("network")
-            except EngineError as exc:
-                failure = exc
-            except OSError:
-                failure = EngineError("network")
-            except Exception:
-                # In particular never print arbitrary exceptions from a provider.
-                failure = EngineError("internal")
-            finally:
-                self.deadline = None
-                self.output.flush()
-            if self.closing:
-                return
-            if failure.fatal or failure.code in _FATAL:
-                self.session.error(failure.code, failure.detail or self.name, fatal=True)
-                return
-            if queue is not self.feed.queue:
-                delay = 0.5
-                continue
-            self.session.error(failure.code, failure.detail or self.name)
-            self.set_state("reconnecting")
-            if time.monotonic() - started >= 15:
-                delay = 0.5
-            with suppress(TimeoutError):
-                await asyncio.wait_for(self.feed.changed.wait(), delay)
-            delay = min(15, 2 * delay)
+    def dropped(self, failure, started):
+        self.active = None
+        fatal = failure.fatal or failure.code in _FATAL
+        self.session.error(failure.code, failure.detail or self.name, fatal)
+        if fatal or self.stopped:
+            return
+        self.set_state("reconnecting")
+        if time.monotonic() - started >= 15:
+            self.delay = .5
+        self.retry = asyncio.get_running_loop().call_later(self.delay, self.replace)
+        self.delay = min(15, 2 * self.delay)
+
+    def disconnect(self, queue):
+        if self.retry:
+            self.retry.cancel()
+            self.retry = None
+            if queue and queue.qsize() > 1:  # more than the end marker
+                self.session.warning("missed", self.name)
+        if self.active:
+            self.active.drain()
+            self.active = None
+        self.delay = .5
 
     def stop(self):
-        if not self.closing:
-            self.closing = True
-            self.capture.cancel()
-            self.feed.end()
-            self.feed.changed.set()
-            self.drain_timer = asyncio.get_running_loop().call_later(_DRAIN, self.stream.cancel)
+        self.stopped = True
+        self.capture.cancel()
+        previous = self.feed.queue
+        self.feed.end()
+        self.disconnect(previous)
 
 
 class Session:
@@ -134,7 +202,14 @@ class Session:
         self.changed = asyncio.Event()
         self.engine = self.key = self.lookup = None
         self.tracks = {}
-        self.blocks = 0
+        self.runs = set()
+        self.secrets = set()
+        self.closing = {}
+        self.muting = None
+        self.started = time.monotonic()
+        self.duration = None
+        self.complete = True
+        self.seconds = 0
         self.cost = None
         self.partials = {}
         self.warnings = {}
@@ -142,14 +217,20 @@ class Session:
         self.pair_ids = itertools.count(1)
 
     def usage(self):
-        return {"seconds": self.blocks / 10,
+        duration = self.duration if self.duration is not None else time.monotonic() - self.started
+        return {"seconds": round(self.seconds, 6), "duration": round(duration, 3),
                 "cost": None if self.cost is None else round(self.cost, 9)}
+
+    def redact(self, value):
+        for secret in self.secrets:
+            value = value.replace(secret, "[redacted]")
+        return value
 
     def emit(self, kind, **fields):
         for name in ("text", "from", "lang", "detail"):
             if name in fields:
                 value = fields[name].encode("utf-8", "replace").decode()
-                fields[name] = value.replace(self.key, "[redacted]") if self.key else value
+                fields[name] = self.redact(value)
         item = event(kind, **fields)
         if not self.storage_error:
             try:
@@ -157,9 +238,9 @@ class Session:
             except OSError:
                 self.storage_error = True
                 self.error("internal", "Cannot save the transcript", fatal=True)
-        if kind == "partial":
+        if kind == "partial" and item["text"]:
             self.partials[item["seg"]] = item
-        elif kind == "segment":
+        elif kind in ("partial", "segment"):
             self.partials.pop(item["seg"], None)
         elif kind in ("session.started", "config"):
             item = dict(item, path=str(self.journal.path))
@@ -171,13 +252,14 @@ class Session:
 
     def error(self, code, detail="", fatal=False):
         code = code if code in _CODES else "internal"
-        if self.key:
-            detail = detail.replace(self.key, "[redacted]")
+        detail = self.redact(detail)
         self.emit("error", code=code, detail=sessions.clean(detail)[:240], fatal=fatal)
         if fatal:
             self.stop("error")
 
     def warning(self, code, detail=""):
+        if code in ("missed", "overloaded"):
+            self.complete = False
         now = time.monotonic()
         if code not in self.warnings or now - self.warnings[code] >= 30:
             self.warnings[code] = now
@@ -207,6 +289,8 @@ class Session:
         elif self.reason:
             return {"ok": False, "code": "not-running"}
         elif kind == "configure":
+            if command.get("mic") is False:
+                self.mute()
             changes = {k: v for k, v in command.items() if k != "cmd"}
             if not all(k in settings.LIVE and settings.valid(k, v) for k, v in changes.items()):
                 return {"ok": False, "code": "invalid-settings"}
@@ -227,10 +311,11 @@ class Session:
     def stop(self, reason="stopped"):
         if self.reason:
             if reason == "stopped":
-                for track in self.tracks.values():
-                    track.stream.cancel()
+                for run in self.runs:
+                    run.force()
             return
         self.reason = reason
+        self.duration = time.monotonic() - self.started
         self.state = "stopping"
         if self.lookup:
             self.lookup.cancel()
@@ -239,28 +324,37 @@ class Session:
         self.changed.set()
         self.emit("state", state=self.state)
 
-    async def drain(self, names):
-        tasks = []
-        for name in names:
-            track = self.tracks[name]
-            track.stop()
-            tasks.extend((track.capture, track.stream))
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-            for name in names:
-                track = self.tracks.pop(name)
-                track.drain_timer.cancel()
-                track.output.flush()
+    def mute(self):
+        # Do this in the command handler, independently of a pending key lookup.
+        self.desired["mic"] = False
+        mic = self.tracks.pop("me", None)
+        if mic:
+            mic.stop()
+            self.muting = asyncio.create_task(self.confirm_mute(mic))
+        elif self.current["mic"] and not self.muting:
+            self.current["mic"] = False
+            self.announce("config")
 
-    async def close_engine(self):
-        close = getattr(self.engine, "aclose", None)
-        if close:
-            try:
-                async with asyncio.timeout(3):
-                    await close()
-            except Exception:
-                self.error("internal", "Engine shutdown failed")
-        self.engine = self.key = None
+    async def confirm_mute(self, mic):
+        await asyncio.gather(mic.capture, return_exceptions=True)
+        self.current["mic"] = False
+        self.muting = None
+        self.announce("config")
+        self.refresh_state()
+
+    def retire(self, engine):
+        if not hasattr(engine, "aclose") or any(r.engine is engine for r in self.runs):
+            return
+        self.closing[engine.info.id] = asyncio.create_task(self.close_engine(engine))
+
+    async def close_engine(self, engine):
+        try:
+            async with asyncio.timeout(3):
+                await engine.aclose()
+        except Exception:
+            self.error("internal", "Engine shutdown failed")
+        finally:
+            self.closing.pop(engine.info.id)
 
     async def prepare(self, config):
         """Check a configuration before it can interrupt captions that work."""
@@ -281,7 +375,8 @@ class Session:
                     raise EngineError("no-key", "Keyring unavailable or locked"
                                       if status == "unavailable" else "")
         info = engine.info
-        if (config["mode"] not in info.modes or config["source"] not in info.sources or
+        if (config["mode"] not in info.modes or
+                (config["mode"] in info.source_modes and config["source"] not in info.sources) or
                 (config["mode"] == "translate" and config["target"] not in info.targets)):
             raise EngineError("unsupported-language")
         return engine, key
@@ -294,44 +389,48 @@ class Session:
                 return
             raise
         except EngineError as exc:
+            if self.muting:
+                await self.muting
             self.error(exc.code, exc.detail, fatal=not self.tracks)
             if self.tracks:
-                # Keep captioning as before, and tell the window what is in use.
                 for name, value in config.items():
                     if self.desired[name] == value:
                         self.desired[name] = self.current[name]
                 self.announce("config")
             return
-        if self.reason:
+        while pending := self.muting or self.closing.get(engine.info.id):
+            await pending
+        fields = ("engine", "mode", "source", "target")
+        if self.reason or any(config[k] != self.desired[k] for k in fields):
             return
-        changed = self.current != config
-        restart = any(self.current[k] != config[k] for k in ("engine", "mode", "source", "target"))
-        wanted = ("them", "me") if config["mic"] else ("them",)
-        await self.drain([k for k in self.tracks if restart or k not in wanted])
-        if self.reason:
-            return
-        if self.current["engine"] != config["engine"]:
-            await self.close_engine()
+        config["mic"] = self.desired["mic"]
         config["insights"] = self.desired["insights"]
-        self.current = config
-        if changed:
-            self.announce("config")
-        if self.reason:
-            return
-        self.engine, self.key = engine, key
+        changed = self.current != config
+        restart = any(self.current[k] != config[k] for k in fields
+                      if k != "source" or config["mode"] in engine.info.source_modes)
+        old = self.engine
+        self.current, self.engine, self.key = config, engine, key
+        if key:
+            self.secrets.add(key)
         if engine.info.cost_per_hour[config["mode"]] is not None and self.cost is None:
             self.cost = 0
-        for name in wanted:
+        for name in (("them", "me") if config["mic"] else ("them",)):
             if name not in self.tracks:
                 self.tracks[name] = Track(self, name, self.device if name == "them" else None)
+            elif restart:
+                self.tracks[name].replace()
+        if old is not None and old is not engine:
+            self.retire(old)
+        if changed:
+            self.announce("config")
         self.refresh_state()
 
     async def tick(self):
         next_usage = time.monotonic() + 5
         while True:
             await asyncio.sleep(0.2)
-            for track in self.tracks.values():
-                track.output.flush(due_only=True)
+            for run in self.runs:
+                run.output.flush(due_only=True)
             if self.output.broken():
                 self.stop("shell-closed")
             if time.monotonic() >= next_usage:
@@ -348,11 +447,15 @@ class Session:
         except Exception:
             self.error("internal", fatal=True)
         finally:
-            await self.drain(list(self.tracks))
-            await self.close_engine()
+            if self.muting:
+                await self.muting
+            await asyncio.gather(*(track.capture for track in self.tracks.values()),
+                                 *(run.task for run in self.runs), return_exceptions=True)
+            self.retire(self.engine)
+            await asyncio.gather(*self.closing.values())
             timer.cancel()
             await asyncio.gather(timer, return_exceptions=True)
-            self.emit("session.ended", reason=self.reason,
+            self.emit("session.ended", reason=self.reason, complete=self.complete,
                       saved=self.journal.saved and not self.storage_error, **self.usage())
         return int(self.reason == "error")
 

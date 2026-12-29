@@ -6,7 +6,7 @@ import unittest
 from dataclasses import fields
 from pathlib import Path
 
-from parley import paths
+from parley import paths, sessions
 from parley.engines.base import EngineInfo
 from support import CLI, PrivateHome
 
@@ -66,7 +66,43 @@ class Cli(PrivateHome, unittest.TestCase):
                          {"ok": False, "code": "not-running"})
 
     def test_summon_without_shell(self):
-        self.script("omarchy-shell", "printf '%s\\n' \"$@\"")
-        result = self.cli(CLI, "start")
-        self.assertEqual(result.stdout.decode().splitlines(),
+        self.script("omarchy-shell", """printf '%s\\n' "$@" > "$HOME/args"; echo ok""")
+        self.cli(CLI, "start")
+        self.assertEqual((self.root / "args").read_text().splitlines(),
                          ["shell", "summon", paths.PLUGIN_ID, '{"action":"start"}'])
+        self.script("omarchy-shell", "echo unknown")
+        result = self.cli(CLI, "open", code=1)
+        self.assertIn(b"enable", result.stderr.lower())
+
+    def journal(self):
+        journal = sessions.Journal()
+        journal.record(dict(type="session.started", t=100, id=journal.id))
+        for seg, start, word in ((3, 110, "third"), (2, 103, "second"), (1, 103, "first")):
+            journal.record(dict(type="segment", t=115, seg=seg, start=start, text=word,
+                                track="them", side="source", lang="en"))
+        transcript = journal.path / paths.TRANSCRIPT
+        inode = transcript.stat().st_ino
+        journal.record(dict(type="session.ended", seconds=19, t=120))
+        journal.close()
+        return journal, transcript, inode
+
+    def test_speech_order(self):
+        journal, transcript, inode = self.journal()
+        saved = [e["text"] for e in sessions.events(journal.id) if e["type"] == "segment"]
+        self.assertEqual(saved, ["third", "second", "first"])
+        self.assertNotEqual(inode, transcript.stat().st_ino)
+        printed = self.cli(CLI, "sessions", "show", journal.id).stdout.decode()
+        self.assertEqual(printed, transcript.read_text())
+        self.assertLess(printed.index("first"), printed.index("second"))
+        self.assertLess(printed.index("second"), printed.index("third"))
+
+    def test_search_stdin(self):
+        journal, _, _ = self.journal()
+        result = self.cli(CLI, "sessions", "search", "-", "--json", stdin=b"FiRST\n")
+        self.assertEqual(json.loads(result.stdout)[0]["id"], journal.id)
+        self.cli(CLI, "sessions", "search", "-", stdin=b"first\n\n", code=3)
+        self.cli(CLI, "sessions", "search", "-", stdin=b"x" * 70000, code=2)
+
+    def test_old_duration(self):
+        self.journal()
+        self.assertEqual(sessions.list_sessions()[0]["duration"], 19)
