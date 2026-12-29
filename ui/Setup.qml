@@ -34,7 +34,7 @@ Flickable {
   function finish() {
     if (!visible) return
     if (service.problem === "bad-key" || service.problem === "no-key") service.problem = ""
-    service.change({setupDone: true})
+    service.confirmSetup()
     desk.setup = false
     service.begin()
   }

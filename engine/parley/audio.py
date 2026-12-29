@@ -98,15 +98,24 @@ async def _record(device, rate, ready, receive):
         async with asyncio.timeout(3):
             first = await proc.stdout.readexactly(2)
         ready.set()
-        stamp = None
+        stamp = behind = None
+        asleep = clock.slept()
         while True:
             async with asyncio.timeout(3):
                 block = first + await proc.stdout.readexactly(rate // 10 * 2 - len(first))
                 first = b""
-            # Count samples so buffering cannot blur the times. Lean slightly
-            # towards the clock for drift, and jump ahead after a sleep.
+            # Count samples so buffering cannot blur the times, and lean slightly
+            # towards the clock for drift. A busy moment only delays blocks, so
+            # start over just after a sleep, or once it is clear some were lost.
             now = clock.now() - .1
-            if stamp is None or now - stamp > 2:
+            if stamp is None or clock.slept() - asleep > 1 or stamp - now > .5:
+                stamp = now
+                asleep = clock.slept()
+            if now - stamp < 1:
+                behind = None
+            elif behind is None:
+                behind = time.monotonic()
+            elif time.monotonic() - behind > 3:
                 stamp = now
             receive(Chunk(block, stamp))
             stamp += .1 + max(-.0005, min(.0005, now - stamp))
@@ -152,19 +161,6 @@ async def capture(track, rate, fixed, receive, switched=None):
         delay = min(delay * 2, 5)
 
 
-def audible(block):
-    return rms(block) >= _SILENCE
-
-
-def spoken(queue):
-    """Whether audio nobody will read any more held a sound. Empties the queue."""
-    found = False
-    while queue is not None and not queue.empty():
-        item = queue.get_nowait()
-        found = found or bool(item) and audible(item[1])
-    return found
-
-
 class Feed:
     """One bounded queue per uninterrupted stretch of audio, across reconnects."""
 
@@ -177,30 +173,32 @@ class Feed:
         self.quiet = 0
         self.lead = deque(maxlen=_PREROLL)
 
-    def silent(self, block):
-        level = rms(block)
-        if self.levels is None:
-            return level < _SILENCE
-        self.levels.append(level)
-        if len(self.levels) < 50:
-            return level < _SILENCE
+    def gate(self):
+        if self.levels is None or len(self.levels) < 50:
+            return _SILENCE
         # The cap keeps soft speech in a loud room from counting as silence.
         noise = sorted(self.levels)[len(self.levels) // 10]
-        return level < max(_SILENCE, min(300, 3 * noise))
+        return max(_SILENCE, min(300, 3 * noise))
+
+    def silent(self, block):
+        level = rms(block)
+        if self.levels is not None:
+            self.levels.append(level)
+        return level < self.gate()
 
     def end(self):
         if self.queue is not None:
             self.queue.put_nowait(None)
             self.queue = None
 
-    def change_engine(self, active):
-        # The retiring connection drains its own queue. If there is no
-        # connection, nobody can safely consume the old provider's backlog.
+    def discard(self):
+        """Drop what nobody will read any more. True if it held more than silence."""
+        gate, found = self.gate(), False
         self.lead.clear()
-        if not active and self.queue is not None:
-            old, self.queue = self.queue, asyncio.Queue()
-            if spoken(old):
-                self.warning("missed")
+        while self.queue is not None and not self.queue.empty():
+            item = self.queue.get_nowait()
+            found = found or bool(item) and rms(item[1]) >= gate
+        return found
 
     def receive(self, block):
         if block is None:

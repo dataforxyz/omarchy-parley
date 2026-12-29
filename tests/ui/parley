@@ -57,7 +57,7 @@ lines = [
 now = time.time() - 740
 sessions = [dict(id=f"2026-06-{24-i:02}_090000", t=1782313200 - i * 86400,
                  engine="openai-live", mode="translate", source="es", target="en", mic=True,
-                 preview=pair[0], seconds=1250+i*210, duration=625+i*105, cost=0.55, live=False)
+                 preview=pair[0], seconds=1250+i*210, duration=625+i*105, cost=0.55, live=(home / "live").exists() and not i)
             for i, pair in enumerate(lines[::2])]
 data = home / "prefs"
 settings = dict(engine="openai-live", mode="translate", source="auto" if scene == "first" else "es",
@@ -79,7 +79,7 @@ def transcript(saved=False):
     if settings["saveAudio"] or (saved and (scene in ("speakers", "named") or (home / "unsaved").exists())):
         yield event("audio", track="them", file="audio-them.wav", start=now, rate=16000)
     if not saved:
-        yield event("usage", seconds=740, cost=0.82)
+        yield event("usage", seconds=740, duration=740, cost=0.82)
     if saved:
         yield event("insight", id="1", text="Bring a camera to compare the signs.", **{"from": "agent"})
     if saved and (home / "large").exists():
@@ -107,6 +107,12 @@ def transcript(saved=False):
 
 log(args=args)
 if args[0] == "settings":
+    if (home / "damaged").exists():
+        settings["setupDone"] = False
+        if args[1] == "set":
+            if not any(arg.startswith("engine=") for arg in args):
+                sys.exit(2)
+            (home / "damaged").unlink()
     if args[1] == "set":
         for arg in args[2:]:
             k, v = arg.split("=", 1)
@@ -226,6 +232,9 @@ elif args[0] == "engine":
                 time.sleep(.03)
             if cmd.get("source") == "ja":
                 emit(event("error", code="unsupported-language", fatal=False, detail=""))
+            elif (home / "refuse").exists():
+                emit(event("error", code="no-key", fatal=False, detail=""))
+                settings.update(json.loads((home / "refuse").read_text()))
             else:
                 settings.update(cmd)
             emit(event("config", id=sessions[0]["id"], **settings))

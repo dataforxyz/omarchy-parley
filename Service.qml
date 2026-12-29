@@ -40,8 +40,11 @@ Item {
   property int elapsed: 0
   property var cost: null
   property var dirty: ({})
-  // Saved values that something else, such as an agent, changed for this call only.
-  property var borrowed: ({})
+  // `settings` is what the window shows, which during a call is what the engine
+  // uses. `saved` is what the person chose. An agent or a script can change the
+  // first for one call, and only the person's own choices reach the second.
+  property var saved: Data.defaults
+  property var before: ({})  // saved values a pending choice would replace
   property bool writing: false
   property bool savingKey: false
   readonly property bool busy: starting || active
@@ -68,7 +71,7 @@ Item {
     problem = ""
     run(["settings", "get"], (ok, values) => {
       ready = ok && !!values && typeof values === "object" && !Array.isArray(values)
-      if (ready) settings = Data.settings(Object.assign({}, values, dirty))
+      if (ready) saved = settings = Data.settings(Object.assign({}, values, dirty))
       refreshEngines(() => {
         loading = false
         loaded = true
@@ -118,29 +121,47 @@ Item {
   function choose(id) {
     const next = engines.find(item => item.id === id)
     if (!next) return
-    change({engine: id,
-            mode: next.modes.includes(settings.mode) ? settings.mode : next.modes[0],
-            source: next.sources.includes(settings.source) ? settings.source : next.sources[0],
-            target: next.targets.includes(settings.target) ? settings.target : (next.targets[0] || settings.target)})
+    // Only touch the languages and mode this engine cannot use.
+    const values = {engine: id}
+    const allowed = {mode: next.modes, source: next.sources, target: next.targets}
+    for (const name of Object.keys(allowed)) {
+      const list = allowed[name]
+      if (!list.length || (list.includes(settings[name]) && list.includes(saved[name]))) continue
+      values[name] = list.includes(settings[name]) ? settings[name] : list[0]
+    }
+    change(values)
   }
 
-  function change(values, configure = true) {
+  function change(values) {
     const next = Data.settings(Object.assign({}, settings, values))
+    const wanted = Object.assign({}, saved)
     const patch = {}
     for (let name of Object.keys(next)) {
-      // Picking a borrowed value on purpose makes it the saved one too.
-      if (next[name] === settings[name] && !(name in values && name in borrowed)) continue
-      delete borrowed[name]
-      dirty[name] = next[name]
-      if (["engine", "mode", "source", "target", "mic", "insights"].includes(name)) patch[name] = next[name]
+      const changed = next[name] !== settings[name]
+      if (!changed && !(name in values && next[name] !== saved[name])) continue
+      dirty[name] = wanted[name] = next[name]
+      if (changed && ["engine", "mode", "source", "target", "mic", "insights"].includes(name)) patch[name] = next[name]
     }
-    settings = next
-    if (configure && active && !stopping && Object.keys(patch).length) {
+    if (active && !stopping && Object.keys(patch).length) {
       for (const key of Object.keys(patch)) {
-        if (key !== "insights") pending[key] = patch[key]
+        if (key === "insights") continue
+        pending[key] = patch[key]
+        if (!(key in before)) before[key] = saved[key]
       }
       engineProcess.write(JSON.stringify(Object.assign({cmd: "configure"}, patch)) + "\n")
     }
+    saved = wanted
+    settings = next
+    saveTimer.restart()
+  }
+
+  // Confirming Setup always writes the engine on screen, which also repairs
+  // a settings file that can no longer say which one was chosen.
+  function confirmSetup() {
+    dirty.engine = settings.engine
+    dirty.setupDone = true
+    saved = Object.assign({}, saved, {engine: settings.engine, setupDone: true})
+    settings = Object.assign({}, settings, {setupDone: true})
     saveTimer.restart()
   }
 
@@ -165,6 +186,12 @@ Item {
         dirty = Object.assign({}, patch, dirty)
         starting = false
         problem = "save"
+        run(["settings", "get"], (ok, values) => {
+          if (active || !ok || !values || values.setupDone !== false || !saved.setupDone) return
+          saved = Object.assign({}, saved, {setupDone: false})
+          settings = Object.assign({}, settings, {setupDone: false})
+          setupRequested()
+        })
         return
       }
       if (problem === "save") problem = ""
@@ -204,6 +231,7 @@ Item {
     confirmed = false
     savingAudio = false
     pending = ({})
+    before = ({})
     configurationRefused = false
     active = true
     starting = false
@@ -235,8 +263,7 @@ Item {
     killTimeout.stop()
     active = false
     savingAudio = false
-    settings = Data.settings(Object.assign({}, settings, borrowed))
-    borrowed = ({})
+    settings = saved
     stopping = false
     if (failed && !problem) problem = "crashed"
     phase = failed || (problem && ended) ? "error" : "idle"
@@ -260,7 +287,8 @@ Item {
     running: service.active && service.began > 0
     repeat: true
     interval: 1000
-    onTriggered: service.elapsed = Math.max(0, Math.floor(Date.now() / 1000 - service.began))
+    // Count here and let the engine correct it, so a changed system clock cannot.
+    onTriggered: ++service.elapsed
   }
 
   Process {
@@ -282,34 +310,33 @@ Item {
       live.reset()
       // A terminal edit may have landed during startup. Reflect the new
       // default in Setup without writing it back over newer preferences.
-      if (typeof e.saveAudio === "boolean" && e.saveAudio !== settings.saveAudio)
+      if (typeof e.saveAudio === "boolean" && e.saveAudio !== settings.saveAudio) {
         settings = Object.assign({}, settings, {saveAudio: e.saveAudio})
+        saved = Object.assign({}, saved, {saveAudio: e.saveAudio})
+      }
       sessionId = e.id
       began = e.t
-      elapsed = Math.max(0, Math.floor(Date.now() / 1000 - began))
+      elapsed = 0
       cost = null
     } else if (e.id !== sessionId || !confirmed) return
     live.accept(e)
     confirmed = true
     // A mic-only acknowledgement may arrive while the provider change is
     // still pending (or vice versa). A refusal explicitly confirms a rollback.
-    const changes = {}
-    const rollback = {}
+    const current = {}
+    const wanted = Object.assign({}, saved)
     const refused = configurationRefused
     configurationRefused = false
     for (const k of ["engine", "mode", "source", "target", "mic"]) {
       if (e.type === "config" && !refused && k in pending && pending[k] !== e[k]) continue
-      const mine = k in pending
+      if (refused && k in pending && wanted[k] !== before[k]) dirty[k] = wanted[k] = before[k]
       delete pending[k]
-      if (settings[k] === e[k]) continue
-      if (mine) rollback[k] = e[k]
-      else {
-        if (!(k in borrowed)) borrowed[k] = settings[k]
-        changes[k] = e[k]
-      }
+      delete before[k]
+      current[k] = e[k]
     }
-    if (Object.keys(changes).length) settings = Data.settings(Object.assign({}, settings, changes))
-    if (Object.keys(rollback).length) change(rollback, false)
+    saved = wanted
+    settings = Data.settings(Object.assign({}, settings, current))
+    if (Object.keys(dirty).length) saveTimer.restart()
   }
 
   function receive(line) {
@@ -357,11 +384,11 @@ Item {
       live.accept(e)
       if (e.complete === false) report("incomplete")
       if (e.reason === "error" && !problem) problem = "internal"
-      if (began) elapsed = Math.max(0, Math.floor(e.t - began))
       began = 0
       // Final usage supersedes any earlier estimate.
       // fallthrough
     case "usage":
+      if (Number.isFinite(e.duration) && e.duration >= 0) elapsed = Math.floor(e.duration)
       if (e.cost === null || (Number.isFinite(e.cost) && e.cost >= 0 && e.cost < 1000000)) cost = e.cost
       break
     }
@@ -440,7 +467,8 @@ Item {
         // Only a crash or a full disk leaves a finished call without its ending.
         const last = service.events[end - 1]
         if ((!last || last.type !== "session.ended") &&
-            !(service.active && service.archivedId === service.sessionId)) service.archive.incomplete = true
+            !(service.active && service.archivedId === service.sessionId) &&
+            !service.sessions.some(row => row.id === service.archivedId && row.live === true)) service.archive.incomplete = true
         service.cancelQuery()
         if (service.archive.incomplete) service.report("incomplete")
         if (service.archive.audio) service.speakers.load(service.archivedId)

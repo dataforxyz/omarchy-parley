@@ -28,29 +28,30 @@ class Settings(PrivateHome, unittest.TestCase):
     def test_repair_and_keep_unknown(self):
         path = paths.settings_file()
         path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"extra": ["hello"], "showTarget": False,
+        path.write_text(json.dumps({"engine": "openai-live", "extra": ["hello"], "showTarget": False,
                                     "showSource": False, "textSize": "30", "target": []}))
         settings.update({"mic": True})
         self.assertEqual(settings.load(), settings.DEFAULTS | {"extra": ["hello"], "mic": True})
 
     def test_a_lost_engine_choice_never_becomes_the_cloud(self):
         path = paths.settings_file()
-        for text in ("{", "[]", '{"engine": "gone", "setupDone": true, "textSize": 20}'):
+        for text in ("{", "[]", '{"setupDone": true, "mic": true}', '{"engine": "gone", "setupDone": true, "textSize": 20}'):
             settings.update({"engine": "local", "setupDone": True})
-            self.assertFalse(settings.damaged())
+            self.assertFalse(settings.read()[1])
             path.write_text(text)
-            self.assertTrue(settings.damaged())
+            self.assertTrue(settings.read()[1])
             self.assertFalse(settings.load()["setupDone"])
             for command in ("engine", "listen"):
                 done = subprocess.run([CLI, command], stdin=subprocess.DEVNULL,
                                       capture_output=True, timeout=30)
                 self.assertEqual((done.returncode, done.stdout), (1, b""))
                 self.assertIn(b"Choose an engine", done.stderr)
-            with self.assertRaises(ValueError):
-                settings.update({"textSize": 18})
+            for changes in ({"textSize": 18}, {"setupDone": True}):
+                with self.assertRaises(ValueError):
+                    settings.update(changes)
             self.assertEqual(path.read_text(), text)
         self.assertEqual(settings.update({"engine": "local"})["textSize"], 20)
-        self.assertFalse(settings.damaged())
+        self.assertFalse(settings.read()[1])
 
 
 class Journals(PrivateHome, unittest.TestCase):

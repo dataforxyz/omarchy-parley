@@ -387,6 +387,7 @@ def _stream(args):
     done = bool(args.session and sid != live)
     ended = done  # a saved call already reports its own missing end
     warned = False
+    seen = 0  # the call's own time, which need not match this computer's clock now
     check = time.monotonic() + 1
     try:
         speakers = _speakers(sid)
@@ -405,6 +406,8 @@ def _stream(args):
                 stream = _open(sid)
             if stream:
                 for event in _new_events(stream):
+                    if _timestamp(event.get("t")):
+                        seen = event["t"]
                     if row := _record(event, speakers):
                         emit(row)
                     if event.get("type") == "session.ended":
@@ -412,7 +415,7 @@ def _stream(args):
                         break
             if done:
                 if stream and not ended and not warned:
-                    emit(_gap({"t": time.time()}))
+                    emit(_gap({"t": seen or time.time()}))
                 if not args.json:
                     print(END, flush=True)
                 return 0
@@ -421,7 +424,8 @@ def _stream(args):
                 done = status.get("id") != sid
                 if not done and status.get("saving") is False and not warned:
                     warned = True
-                    emit(_gap({"t": time.time()}))
+                    seen = status["t"] if _timestamp(status.get("t")) else seen or time.time()
+                    emit(_gap({"t": seen}))
                 check = time.monotonic() + 1
                 continue  # One last drain if the engine went away.
             if pipe.poll(200):

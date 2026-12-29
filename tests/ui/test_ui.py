@@ -266,11 +266,50 @@ class Window(unittest.TestCase):
             self.assertEqual(state["settings"], before)
             self.assertFalse([c for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"]])
 
+    def test_refusal_restores_the_saved_choice_not_a_temporary_one(self):
+        with display("empty") as d:
+            (d.work / "installed").touch()
+            prefs = d.work / "prefs"
+            prefs.write_text(json.dumps({"engine": "local"}))
+            d.click("Start")
+            d.until(lambda s: s["phase"] == "listening" and s["settings"]["engine"] == "local")
+            d.event("config", id="2026-06-24_090000", engine="openai-live", mode="transcribe",
+                    source="es", target="fr", mic=False, saveAudio=False)
+            (d.work / "refuse").write_text(json.dumps({"engine": "openai-live"}))
+            d.click("engine")
+            d.keys("Down", "Down", "Return")
+            d.until(lambda s: s["problem"] == "no-key" and s["settings"]["engine"] == "openai-live")
+            d.click("Stop")
+            d.until(lambda s: s["settings"]["engine"] == "local")
+            d.wait(lambda: json.loads(prefs.read_text())["engine"] == "local")
+            time.sleep(.3)
+            self.assertEqual(json.loads(prefs.read_text())["engine"], "local")
+            sets = [a for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"] for a in c["args"][2:]]
+            self.assertEqual({a.split("=")[0] for a in sets}, {"engine"})  # never the language or mode
+
+    def test_setup_repairs_damaged_settings(self):
+        with display("empty") as d:
+            (d.work / "damaged").touch()
+            d.keys("equal", ctrl=True)
+            d.until(lambda s: s["problem"] == "save" and s["setup"])
+            d.click("Start listening")
+            d.until(lambda s: s["phase"] == "listening")
+            self.assertFalse((d.work / "damaged").exists())
+            sets = [c["args"] for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"]]
+            self.assertIn("engine=openai-live", sets[-1])
+            self.assertIn("textSize=17", sets[-1])
+
     def test_history_marks_a_call_cut_short(self):
-        for ended in (True, False):
+        for ended in (True, False, "live"):
             with self.subTest(ended=ended), display("history") as d:
-                if not ended:
+                if ended is not True:
                     (d.work / "cut").touch()
+                if ended == "live":  # another process is still recording it
+                    (d.work / "live").touch()
+                    d.click("Back to captions")
+                    d.keys("h", ctrl=True)
+                    d.wait(lambda: sum(c.get("args") == ["sessions", "list"] for c in d.calls()) > 1)
+                    d.until(lambda s: not s["fetching"])
                 d.keys("Return")
                 d.until(lambda s: s["page"] == "archive")
                 self.assertEqual(d.state()["notice"], "" if ended else "incomplete")

@@ -44,8 +44,9 @@ class Recordings(Scripted):
         await self.until(self.lookup.is_set)
         self.send(800)
         self.assertFalse(self.path().parent.exists())
+        self.greet = False
         self.unlock.set()
-        await self.until(lambda: self.session.engine is self.next)
+        await self.switched(self.next)
         self.send(900)
         await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
         self.assertEqual(self.next.calls[0].blocks, [900])
@@ -73,12 +74,12 @@ class Recordings(Scripted):
         await self.until(lambda: "me" not in self.sources)
         late_callback(bytes(audio.RATE // 5))
         self.assertEqual(len(self.samples("me")), 1600)
-        with patch("parley.clock.now", return_value=first + 9.8):
+        with patch("parley.clock.now", return_value=first + 10.1):
             self.change(mic=True)
             await self.until(lambda: "me" in self.sources)
         self.sources["them"][1](None)
         then = next(e["start"] for e in self.log if e["type"] == "audio" and e["track"] == "them")
-        with patch("parley.clock.now", return_value=then + 4.8):
+        with patch("parley.clock.now", return_value=then + 5.1):
             self.send(500)
         await self.until(lambda: len(self.first.calls) == 4)
         await self.end()

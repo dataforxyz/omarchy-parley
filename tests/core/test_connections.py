@@ -9,7 +9,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from parley import audio, clock, core, engines, keys, sessions, settings
+from parley import audio, core, engines, keys, sessions, settings
 from parley.engines.base import Chunk, EngineError, EngineInfo
 from support import CLI, PrivateHome
 
@@ -59,6 +59,7 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
         self.first = Fake("openai-live")
         self.next = Fake("next")
         self.sources = {}
+        self.greet = True  # each recorder starts with one block
         self.log = []
         self.lookup = asyncio.Event()
         self.unlock = asyncio.Event()
@@ -73,7 +74,8 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
             assert track not in self.sources
             self.sources[track] = (rate, receive)
             try:
-                self.send(100, track)
+                if self.greet:
+                    self.send(100, track)
                 await asyncio.Future()
             finally:
                 self.sources.pop(track)
@@ -106,10 +108,14 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
         self.fail(f"condition not reached, events {self.log}")
 
-    def send(self, sample, track="them", heard=.2):
-        # By default late enough to be past the moment of any engine change.
+    def send(self, sample, track="them"):
         rate, receive = self.sources[track]
-        receive(Chunk(struct.pack("<h", sample) * (rate // 10), clock.now() + heard))
+        receive(struct.pack("<h", sample) * (rate // 10))
+
+    async def switched(self, engine):
+        """The engine is in use and has a recorder of its own."""
+        await self.until(lambda: self.session.engine is engine and "them" in self.sources
+                         and len(self.session.tracks["them"].captures) == 1)
 
     def change(self, **changes):
         self.assertTrue(self.session.command(dict(cmd="configure", **changes))["ok"])
@@ -121,37 +127,60 @@ class Switches(Scripted):
         self.next.info = replace(self.next.info, leaves_computer=False)
         self.next.offline = True
         self.unlock.set()
+        self.greet = False
         self.change(engine="next")
-        await self.until(lambda: self.session.state == "reconnecting")
+        await self.switched(self.next)
         self.send(777)
+        await self.until(lambda: self.session.state == "reconnecting")
         self.change(engine="openai-live")
-        await self.until(lambda: self.session.engine is self.first)
+        await self.switched(self.first)
         self.send(222)
         await self.until(lambda: len(self.first.calls) == 2 and self.first.calls[1].blocks)
         self.assertEqual(self.first.calls[1].blocks, [222])
         self.assertTrue(any(e.get("code") == "missed" for e in self.log))
 
-    async def test_sound_inside_the_recorder_stays_with_its_engine(self):
-        old = self.first.calls[0]
+    async def test_each_provider_gets_its_own_recorder(self):
+        old, (_, before) = self.first.calls[0], self.sources["them"]
+        self.greet = False
         self.unlock.set()
         self.change(engine="next")
-        await self.until(lambda: self.next.calls)
-        self.send(777, heard=-.08)  # began before the change, arrived after it
-        self.send(222)
-        await self.until(lambda: self.next.calls[0].blocks and old.drained)
-        self.assertEqual((old.blocks, self.next.calls[0].blocks), ([100, 777], [222]))
-        self.assertTrue(self.session.complete)
-        # Two changes in a row: nobody knows whose sound it is, so nobody gets it.
-        self.change(engine="openai-live")
-        await self.until(lambda: self.session.engine is self.first)
-        self.change(engine="next")
         await self.until(lambda: self.session.engine is self.next)
-        self.send(888, heard=-.08)
+        before(struct.pack("<h", 777) * 2400)  # still inside the old recorder
+        await self.switched(self.next)
+        self.send(222)
+        await self.until(lambda: old.drained and self.next.calls and self.next.calls[0].blocks)
+        self.assertEqual((old.blocks, self.next.calls[0].blocks), ([100], [222]))
+        for _ in range(20):
+            engine = self.first if self.session.engine is self.next else self.next
+            self.change(engine=engine.info.id)
+            await self.switched(engine)
         self.send(333)
         await self.until(lambda: any(333 in c.blocks for c in self.next.calls))
-        heard = [b for c in self.first.calls + self.next.calls for b in c.blocks]
-        self.assertNotIn(888, heard)
-        self.assertFalse(self.session.complete)
+        self.assertEqual(sorted(b for c in self.first.calls + self.next.calls for b in c.blocks),
+                         [100, 222, 333])
+        self.assertEqual(len(self.session.tracks["them"].captures), 1)
+
+    async def test_change_of_provider_is_only_a_gap_when_somebody_speaks(self):
+        self.greet = False
+        self.unlock.set()
+        for sample, complete in ((0, True), (5000, False)):
+            for _ in range(5):
+                self.send(sample)
+            engine = self.next if self.session.engine is self.first else self.first
+            self.change(engine=engine.info.id)
+            await self.switched(engine)
+            self.assertEqual(self.session.complete, complete)
+
+    async def test_same_provider_keeps_the_recorder(self):
+        self.next.info = replace(self.next.info, provider="openai-live")
+        capture = self.session.tracks["them"].capture
+        self.change(engine="next")
+        await self.switched(self.next)
+        self.send(222)
+        await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
+        self.assertEqual(self.next.calls[0].blocks, [222])
+        self.assertIs(self.session.tracks["them"].capture, capture)
+        self.assertTrue(self.session.complete)
 
     async def test_refused_key_after_a_change_reports_unheard_speech(self):
         async def refuse(cfg, stream, out):
@@ -161,9 +190,12 @@ class Switches(Scripted):
         refused = asyncio.Event()
         self.next.run = refuse
         self.unlock.set()
+        self.greet = False
+        for _ in range(3):
+            self.send(0)  # nobody speaks at the change itself
         self.first.calls[0].release.set()
         self.change(engine="next")
-        await self.until(lambda: self.session.engine is self.next)
+        await self.switched(self.next)
         self.send(5000)
         refused.set()
         await self.task
@@ -174,10 +206,12 @@ class Switches(Scripted):
         with patch.object(audio, "_MUTE", 0), patch.object(audio, "_PAUSE", 2):
             self.send(20)
             self.send(20)
+            self.send(20)
             self.assertEqual(self.session.state, "paused")
             self.unlock.set()
+            self.greet = False
             self.change(engine="next")
-            await self.until(lambda: self.session.engine is self.next)
+            await self.switched(self.next)
             self.send(333)
             await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
             self.assertEqual(self.next.calls[0].blocks, [333])
@@ -221,8 +255,9 @@ class Switches(Scripted):
         self.change(engine="next")
         await self.until(self.lookup.is_set)
         self.send(101)
+        self.greet = False
         self.unlock.set()
-        await self.until(lambda: self.next.calls)
+        await self.switched(self.next)
         self.send(102)
         await self.until(lambda: old.drained and self.next.calls[0].blocks)
         self.assertFalse(self.first.closed)
@@ -341,8 +376,9 @@ class Switches(Scripted):
         self.unlock.set()
         self.first.calls[0].release.set()
         self.change(engine="next")
+        await self.switched(self.next)
         await self.until(lambda: self.session.state == "reconnecting")
-        self.assertTrue(self.session.complete)
+        self.session.complete = True  # only what happens from here on
         self.send(102)
         self.session.stop()
         await self.task
@@ -358,9 +394,10 @@ class Switches(Scripted):
     async def test_account_per_engine_and_elapsed_time(self):
         self.next.info = replace(self.next.info, reports_sent=True)
         self.unlock.set()
+        self.greet = False
         self.first.calls[0].release.set()
         self.change(engine="next", mode="transcribe")
-        await self.until(lambda: self.session.engine is self.next)
+        await self.switched(self.next)
         self.send(101)
         await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
         self.next.calls[0].out.sent(1.25)
@@ -372,7 +409,7 @@ class Switches(Scripted):
         self.next.info = replace(self.next.info, source_modes=("transcribe",))
         self.unlock.set()
         self.change(engine="next", source="es")
-        await self.until(lambda: self.session.engine is self.next)
+        await self.switched(self.next)
         self.send(501)
         await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
         out = self.next.calls[0].out
@@ -389,9 +426,10 @@ class Switches(Scripted):
     async def test_reported_audio_counts_uploads_only_even_during_drain(self):
         self.next.info = replace(self.next.info, reports_sent=True)
         self.unlock.set()
+        self.greet = False
         self.first.calls[0].release.set()
         self.change(engine="next")
-        await self.until(lambda: self.session.engine is self.next)
+        await self.switched(self.next)
         for sample in range(200, 210):
             self.send(sample)
         await self.until(lambda: self.next.calls and len(self.next.calls[0].blocks) == 10)

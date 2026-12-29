@@ -34,35 +34,32 @@ def valid(key, value):
     return key in DEFAULTS and type(value) is bool
 
 
-def damaged() -> bool:
-    """Whether the engine somebody picked can no longer be read.
+def read() -> tuple[dict, bool]:
+    """The settings, and whether the engine somebody picked can no longer be read.
 
     The default engine sends audio away, so it must never stand in for a lost choice.
     """
-    raw = _read()
-    return raw is None or "engine" in raw and not valid("engine", raw["engine"])
-
-
-def _read():
+    raw, lost = {}, False
     try:
         raw = json.loads(paths.settings_file().read_text(encoding="utf-8"))
+        lost = not isinstance(raw, dict) or not valid("engine", raw.get("engine"))
     except FileNotFoundError:
-        return {}
+        pass
     except (OSError, ValueError, RecursionError):
-        return None
-    return raw if isinstance(raw, dict) else None
-
-
-def load() -> dict:
+        lost = True
     result = DEFAULTS.copy()
-    for key, value in (_read() or {}).items():
+    for key, value in raw.items() if isinstance(raw, dict) else ():
         if key not in DEFAULTS or valid(key, value):
             result[key] = value
-    if damaged():
+    if lost:
         result["setupDone"] = False  # ask again which engine to use
     if not result["showSource"] and not result["showTarget"]:
         result["showSource"] = result["showTarget"] = True
-    return result
+    return result, lost
+
+
+def load() -> dict:
+    return read()[0]
 
 
 def update(changes: dict) -> dict:
@@ -73,9 +70,10 @@ def update(changes: dict) -> dict:
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        if damaged() and not ("engine" in changes or changes.get("setupDone")):
+        current, lost = read()
+        if lost and "engine" not in changes:
             raise ValueError("choose an engine first")
-        result = load() | changes
+        result = current | changes
         if not result["showSource"] and not result["showTarget"]:
             raise ValueError("both sides hidden")
         with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as out:

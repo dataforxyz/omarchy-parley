@@ -115,15 +115,40 @@ class Track:
         self.stopped = False
         self.active = self.retry = None
         self.delay = .5
-        self.cut = self.former = None
+        self.device = device
         self.feed = audio.Feed(self.set_state, noisy=name == "me", warning=session.warning)
         self.received = False
-        self.capture = asyncio.create_task(audio.capture(
-            name, audio.RATE, device, self.receive, self.interrupted))
+        self.recorder = self.capture = None
+        self.captures = set()
+        self.open()
+
+    def open(self):
+        """Start a recorder. Whatever an earlier one still holds is never heard."""
+        old, recorder = self.capture, object()
+        self.recorder = recorder
+
+        def receive(block):
+            if self.recorder is recorder:
+                self.receive(block)
+
+        def interrupted():
+            if self.recorder is recorder:
+                self.interrupted()
+
+        async def capture():
+            if old:
+                await asyncio.wait([old])
+            await audio.capture(self.name, audio.RATE, self.device, receive, interrupted)
+
+        if old:
+            old.cancel()
+        self.capture = asyncio.create_task(capture())
+        self.captures.add(self.capture)
         self.capture.add_done_callback(self.finished)
 
     def finished(self, task):
-        if not self.stopped:
+        self.captures.discard(task)
+        if task is self.capture and not self.stopped:
             self.session.error("internal", self.name, fatal=True)
 
     def set_state(self, state, code=None):
@@ -144,18 +169,10 @@ class Track:
         if self.stopped:
             return
         if block is None:
-            self.settle()
             self.interrupted()
         else:
             self.received = True
             self.session.record(self.name, block)
-            if self.cut and block.t < self.cut:
-                if self.former:
-                    self.former.put_nowait((time.monotonic(), block))
-                elif audio.audible(block):
-                    self.session.warning("missed", self.name)
-                return
-            self.settle()
         previous = self.feed.queue
         self.feed.receive(block)
         if self.feed.queue is None:
@@ -163,24 +180,26 @@ class Track:
         elif self.active is None and self.retry is None:
             self.replace()
 
-    def settle(self):
-        if self.former:
-            self.former.put_nowait(None)
-        self.cut = self.former = None
+    def reroute(self):
+        """Continue with another provider. Neither may hear sound meant for the other.
 
-    def replace(self, handover=False, *, new_engine=False):
+        The recorder holds sound from both sides of this moment, so close it and
+        open another. That costs a fraction of a second, but nothing can cross.
+        """
+        midword = self.received and self.feed.quiet < 3
+        unread = not self.active and self.feed.discard()
+        if midword or unread:
+            self.session.warning("missed", self.name)
+        self.feed.lead.clear()
+        self.session.record(self.name, None)
+        self.received = False
+        self.open()
+        self.replace()
+
+    def replace(self, handover=False):
         if self.retry:
             self.retry.cancel()
             self.retry = None
-        # Sound already inside the recorder was meant for the engine in use when
-        # it was heard, which keeps receiving it until this moment has passed.
-        # After two changes in a row nobody can tell any more, so it is dropped.
-        again = self.cut is not None
-        self.settle()
-        if new_engine:
-            self.feed.change_engine(self.active)
-        if new_engine or again:
-            self.cut = clock.now() + .1
         if self.feed.queue is None:
             return
         old = self.active
@@ -194,16 +213,13 @@ class Track:
             self.set_state("starting")
         self.active = Connection(self)
         if old:
-            if self.cut and not again:
-                self.former = old.queue
-            else:
-                old.queue.put_nowait(None)
+            old.queue.put_nowait(None)
             old.drain()
 
     def dropped(self, failure, started):
         self.active = None
         fatal = failure.fatal or failure.code in _FATAL
-        if fatal and audio.spoken(self.feed.queue):
+        if fatal and self.feed.discard():
             self.session.warning("missed", self.name)
         self.session.error(failure.code, failure.detail or self.name, fatal)
         if fatal or self.stopped:
@@ -227,7 +243,6 @@ class Track:
 
     def stop(self):
         self.stopped = True
-        self.settle()
         self.capture.cancel()
         self.session.record(self.name, None)
         previous = self.feed.queue
@@ -442,7 +457,7 @@ class Session:
             self.announce("config")
 
     async def confirm_mute(self, mic):
-        await asyncio.gather(mic.capture, return_exceptions=True)
+        await asyncio.gather(*mic.captures, return_exceptions=True)
         self.current["mic"] = False
         self.muting = None
         self.announce("config")
@@ -523,8 +538,10 @@ class Session:
         for name in (("them", "me") if config["mic"] else ("them",)):
             if name not in self.tracks:
                 self.tracks[name] = Track(self, name, self.device if name == "them" else None)
+            elif restart and old.info.provider != engine.info.provider:
+                self.tracks[name].reroute()
             elif restart:
-                self.tracks[name].replace(new_engine=old is not engine)
+                self.tracks[name].replace()
         if old is not None and old is not engine:
             self.retire(old)
         if changed:
@@ -555,7 +572,7 @@ class Session:
         finally:
             if self.muting:
                 await self.muting
-            await asyncio.gather(*(track.capture for track in self.tracks.values()),
+            await asyncio.gather(*(task for track in self.tracks.values() for task in track.captures),
                                  *(run.task for run in self.runs), return_exceptions=True)
             self.end_audio()
             self.retire(self.engine)

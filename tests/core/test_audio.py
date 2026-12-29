@@ -89,9 +89,9 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
 
 
 class CaptureClock(unittest.IsolatedAsyncioTestCase):
-    async def test_times_follow_the_clock_after_sleep(self):
+    async def times(self, now, slept=None, waited=None):
         proc = types.SimpleNamespace(stdout=asyncio.StreamReader())
-        proc.stdout.feed_data(bytes(RATE // 10 * 2 * 5))
+        proc.stdout.feed_data(bytes(RATE // 10 * 2 * len(now)))
         proc.stdout.feed_eof()
 
         @asynccontextmanager
@@ -99,13 +99,35 @@ class CaptureClock(unittest.IsolatedAsyncioTestCase):
             yield proc
 
         blocks = []
-        # Late by a little: count samples. Late by an hour: the computer slept.
+
+        def each(values):
+            return lambda: values[min(len(blocks), len(values) - 1)]
+
         with patch.object(audio, "_child", child), \
-                patch.object(audio.clock, "now", side_effect=[100.1, 100.7, 100.3, 3700.1, 3700.2]):
+                patch.object(audio.clock, "now", each([t + .1 for t in now])), \
+                patch.object(audio.clock, "slept", each(slept or [0])), \
+                patch.object(audio, "time", types.SimpleNamespace(monotonic=each(waited or [0]))):
             with self.assertRaises(asyncio.IncompleteReadError):
                 await audio._record("a", RATE, asyncio.Event(), blocks.append)
-        for block, t in zip(blocks, [100, 100.1, 100.2, 3700, 3700.1], strict=True):
-            self.assertAlmostEqual(block.t, t, delta=.002)
+        return [round(block.t, 2) for block in blocks]
+
+    async def test_times_follow_the_clock_after_sleep(self):
+        self.assertEqual(await self.times([100, 100.6, 100.2, 3700, 3700.1], [0, 0, 0, 3599, 3599]),
+                         [100, 100.1, 100.2, 3700, 3700.1])
+
+    async def test_a_busy_moment_never_puts_sound_in_the_future(self):
+        # 2.4 s without reading, then the backlog at once: every block keeps its own time.
+        backlog = [102.4] * 24 + [102.5, 102.6]
+        times = await self.times([100, *backlog])
+        for number, (stamp, now) in enumerate(zip(times, [100, *backlog], strict=True)):
+            self.assertAlmostEqual(stamp, 100 + number / 10, delta=.02)
+            self.assertLessEqual(stamp, now + .02)
+
+    async def test_lost_sound_moves_the_times_on(self):
+        now = [100] + [105 + i / 10 for i in range(40)]
+        times = await self.times(now, waited=[t - 100 for t in now])
+        self.assertAlmostEqual(times[1], 100.1, delta=.01)
+        self.assertAlmostEqual(times[-1], now[-1], delta=.01)
 
     async def test_times_ignore_a_corrected_system_clock(self):
         before = audio.clock.now()

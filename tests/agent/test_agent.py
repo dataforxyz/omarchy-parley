@@ -344,8 +344,9 @@ class AgentTests(unittest.TestCase):
         path = self.save(words(1, "already seen"))
         proc = self.follow("--json")
         self.assertTrue(server.requested.wait(HANG))
-        server.status["saving"] = False
-        self.assertEqual(json.loads(self.line(proc))["code"], "missed")
+        server.status |= {"saving": False, "t": 1700000000}
+        warning = json.loads(self.line(proc))
+        self.assertEqual((warning["code"], warning["start"]), ("missed", 1700000000))
         with path.open("ab") as stream:
             stream.write(encode(event("session.ended")))
         self.finished(proc)

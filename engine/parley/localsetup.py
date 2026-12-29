@@ -30,6 +30,11 @@ def locations(kind="local"):
     return base / "runtime" / folder, base / "models" / folder
 
 
+def _linked(root, name):
+    path = Path(name)
+    return any((root / part).is_symlink() for part in (path, *path.parents))
+
+
 def _signature(kind):
     packages, files = _artifacts(kind)
     return hashlib.sha256("".join(f.sha256 for f in packages + files).encode()).hexdigest()
@@ -47,7 +52,7 @@ def ready(kind="local") -> bool:
                 or marker.read_text() != _signature(kind)):
             return False
         lib = runtime / "lib"
-        if lib.is_symlink() or any((models / f.name).is_symlink() for f in files):
+        if any(_linked(models, f.name) for f in files):
             return False
         if not all((models / f.name).is_file() and (models / f.name).stat().st_size == f.size
                    for f in files):
@@ -59,7 +64,8 @@ def ready(kind="local") -> bool:
             checks = ("numpy/__init__.py", "ctranslate2/__init__.py", "sentencepiece/__init__.py",
                       "yaml/__init__.py", "ctranslate2/_ext.*.so", "numpy/_core/_multiarray_umath.*.so",
                       "sentencepiece/_sentencepiece.*.so")
-        return all(any(p.is_file() for p in lib.glob(pattern)) for pattern in checks)
+        return all(any(p.is_file() and not _linked(runtime, p.relative_to(runtime))
+                       for p in lib.glob(pattern)) for pattern in checks)
     except (OSError, UnicodeError):
         return False
 
@@ -223,7 +229,7 @@ def _intact(root):
     """Compare the unpacked packages with what was unpacked at first."""
     try:
         sums = json.loads((root / ".sums").read_bytes())
-        return bool(sums) and all(_digest(root / name) == digest for name, digest in sums.items())
+        return bool(sums) and all(not _linked(root, name) and _digest(root / name) == digest for name, digest in sums.items())
     except (OSError, ValueError, AttributeError):
         return False
 
