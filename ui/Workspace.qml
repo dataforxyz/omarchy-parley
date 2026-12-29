@@ -1,0 +1,507 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui as Ui
+
+FocusScope {
+  id: workspace
+  required property var service
+  signal dismiss()
+  readonly property var tr: service.strings
+  readonly property var settings: service.settings
+  readonly property var engine: service.engine
+  // During a live switch, wait for the engine to acknowledge that it has
+  // drained the previous provider before changing the audio disclosure.
+  readonly property var receiving: service.active && service.live.config.engine
+    ? (service.engines.find(e => e.id === service.live.config.engine) || engine) : engine
+  readonly property bool compact: width < Style.space(880)
+  readonly property bool tiny: width < Style.space(580)
+  readonly property color ink: Commons.Color.foreground
+  readonly property color accent: Commons.Color.accent
+  readonly property color urgent: Commons.Color.urgent
+  property bool setup: false
+  Component.onCompleted: setup = service.needsSetup && !service.busy
+  property string page: "live"
+  readonly property bool browsing: page === "history"
+  readonly property bool reading: page === "archive"
+  readonly property var archiveInfo: service.sessions.find(s => s.id === service.archivedId)
+  LayoutMirroring.enabled: Commons.I18n.rightToLeft
+  LayoutMirroring.childrenInherit: true
+  focus: true
+
+  function language(code) {
+    if (!code) return ""
+    if (code === "auto") return tr.t("auto")
+    const locale = Qt.locale(code)
+    const name = locale.nativeLanguageName || code
+    return tr.t("lang." + code, name.charAt(0).toUpperCase() + name.slice(1))
+  }
+  function duration(seconds) {
+    const n = Math.max(0, Math.floor(seconds || 0))
+    const parts = [Math.floor(n / 60) % 60, n % 60]
+    if (n >= 3600) parts.unshift(Math.floor(n / 3600))
+    return parts.map(v => Commons.I18n.formatNumber(v).padStart(2, Commons.I18n.zeroDigit)).join(":")
+  }
+  function date(timestamp) {
+    return new Date(timestamp * 1000).toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+  }
+  function provider(e) {
+    if (!e) return ""
+    return e.provider === "openai" ? "OpenAI" : e.provider === "google" ? "Google" : e.provider || e.label || ""
+  }
+  function privacy(e) {
+    return e && e.leaves ? tr.t("cloud").arg(provider(e)) : tr.t("private")
+  }
+  function engineSummary(e) {
+    const mode = e.modes.includes(settings.mode) ? settings.mode : e.modes[0]
+    const cost = e.cost[mode]
+    return Number.isFinite(cost) ? tr.t("estimate").arg(privacy(e)).arg(Commons.I18n.formatNumber(cost, 2)) : privacy(e)
+  }
+  readonly property real hourly: {
+    const price = engine && engine.cost[settings.mode]
+    return Number.isFinite(price) ? price * (settings.mic ? 2 : 1) : 0
+  }
+  function pick(button, kind) { picker.show(button, kind) }
+  function goLive() {
+    service.cancelQuery()
+    page = "live"
+  }
+  function history() {
+    page = "history"
+    sessions.refresh()
+  }
+  function toggle() {
+    if (service.busy) service.stop()
+    else if (setup) wizard.submit()
+    else {
+      goLive()
+      service.begin()
+    }
+  }
+  function showErrorAction() {
+    if (service.problem === "load") service.load()
+    else if (service.problem === "save") service.flush()
+    else if (!service.busy) {
+      goLive()
+      setup = true
+    }
+  }
+  function back() {
+    if (browsing && sessions.removing) sessions.removing = ""
+    else if (reading) history()
+    else if (browsing) goLive()
+    else if (setup && settings.setupDone) setup = false
+    else dismiss()
+  }
+  Connections {
+    target: workspace.service
+    function onSetupRequested() { workspace.setup = true }
+    function onArchiveReady() { workspace.page = "archive" }
+    function onActiveChanged() {
+      if (workspace.service.active) {
+        workspace.setup = false
+        workspace.goLive()
+      }
+    }
+  }
+  Keys.onPressed: event => {
+    const ctrl = event.modifiers & Qt.ControlModifier
+    event.accepted = true
+    if (event.key === Qt.Key_Escape) back()
+    else if (event.key === Qt.Key_F1) help.open()
+    else if (ctrl && event.key === Qt.Key_Space && !event.isAutoRepeat) toggle()
+    else if (ctrl && event.key === Qt.Key_H && !setup) history()
+    else if (ctrl && event.key === Qt.Key_W) dismiss()
+    else if (ctrl && event.key === Qt.Key_M && !setup && page === "live") service.change({mic: !settings.mic})
+    else if (ctrl && event.key === Qt.Key_I && !setup && page === "live") service.change({insights: !settings.insights})
+    else if (ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) live.zoom(1)
+    else if (ctrl && event.key === Qt.Key_Minus) live.zoom(-1)
+    else if (ctrl && event.key === Qt.Key_0) service.change({textSize: 16, split: 0.5})
+    else event.accepted = false
+  }
+
+  Picker { id: picker; desk: workspace }
+  Controls.Popup {
+    id: help
+    modal: true
+    focus: true
+    anchors.centerIn: parent
+    width: Math.min(workspace.width - Style.space(16), Style.space(440))
+    height: Math.min(workspace.height - Style.space(16), keys.implicitHeight + padding * 2)
+    padding: Style.space(14)
+    background: Rectangle {
+      color: Commons.Color.background
+      border.color: workspace.accent
+      radius: Style.cornerRadius
+    }
+    contentItem: Flickable {
+      id: shortcuts
+      clip: true
+      focus: true
+      contentHeight: keys.implicitHeight
+      boundsBehavior: Flickable.StopAtBounds
+      Ui.WheelScroll { flickable: shortcuts }
+      Keys.onDownPressed: contentY = Math.max(0, Math.min(contentY + Style.space(24), contentHeight - height))
+      Keys.onUpPressed: contentY = Math.max(0, contentY - Style.space(24))
+      ColumnLayout {
+        id: keys
+        width: shortcuts.width
+        spacing: Style.space(7)
+        RowLayout {
+          Label {
+            text: workspace.tr.t("shortcuts")
+            font.bold: true
+            font.pixelSize: Style.font.title
+            Layout.fillWidth: true
+          }
+          Tool { iconText: "󰅖"; hint: workspace.tr.t("close"); onClicked: help.close() }
+        }
+        Repeater {
+          model: [["Ctrl+Space", "record"], ["Ctrl+M", "mic"], ["Ctrl+H", "history"],
+            ["Ctrl+I", "insights"], ["Ctrl++ / −", "zoom"], ["Ctrl+0", "reset"],
+            ["Tab / Shift+Tab", "focus"], ["← ↑ → ↓ / Enter", "resize"], ["PgUp / PgDn", "scroll"],
+            ["Home / End", "jump"], ["Ctrl+A / C", "copy"], ["Ctrl+W", "close"]]
+          delegate: RowLayout {
+            required property var modelData
+            Label {
+              text: parent.modelData[0]
+              color: workspace.accent
+              Layout.preferredWidth: Style.space(138)
+            }
+            Label {
+              Layout.fillWidth: true
+              text: workspace.tr.t(parent.modelData[1])
+              wrapMode: Text.Wrap
+            }
+          }
+        }
+      }
+    }
+  }
+
+  ColumnLayout {
+    anchors.fill: parent
+    spacing: 0
+
+    Rectangle {
+      id: top
+      visible: !workspace.setup
+      Layout.fillWidth: true
+      implicitHeight: Style.space(workspace.compact && !workspace.browsing && !workspace.reading ? (workspace.tiny ? 64 : 72) : 44)
+      color: Style.normalFillFor(workspace.ink, workspace.accent)
+
+      RowLayout {
+        id: actions
+        anchors.left: parent.left
+        anchors.leftMargin: Style.space(10)
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(10)
+        anchors.top: parent.top
+        height: Style.space(workspace.tiny && !workspace.browsing && !workspace.reading ? 34 : 44)
+        spacing: Style.space(6)
+        Tool {
+          id: record
+          iconText: workspace.service.busy ? "󰓛" : "󰐊"
+          label: workspace.tr.t(workspace.service.busy ? "stop" : "start")
+          active: true
+          foreground: workspace.service.busy ? workspace.urgent : workspace.accent
+          horizontalPadding: Style.space(10)
+          enabled: !workspace.service.stopping
+          onClicked: workspace.toggle()
+        }
+        Label {
+          text: workspace.tr.t("state." + workspace.service.phase)
+          font.bold: true
+          leftPadding: Style.space(3)
+          Layout.maximumWidth: workspace.tiny ? Style.space(90) : Style.space(125)
+        }
+        Label {
+          visible: workspace.service.active || workspace.service.elapsed > 0
+          text: workspace.duration(workspace.service.elapsed)
+          opacity: 0.8
+        }
+        Label {
+          visible: Number.isFinite(workspace.service.cost) || workspace.hourly > 0
+          text: Number.isFinite(workspace.service.cost)
+            ? workspace.tr.t("spent").arg(Commons.I18n.formatNumber(workspace.service.cost, 2))
+            : workspace.tr.t("hourly").arg(Commons.I18n.formatNumber(workspace.hourly, 2))
+          opacity: 0.8
+        }
+        Item {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          Layout.preferredWidth: 0
+          id: slot
+        }
+        Tool {
+          iconText: "󰋚"
+          hint: workspace.tr.t("history")
+          selected: workspace.browsing || workspace.reading
+          onClicked: workspace.browsing || workspace.reading ? workspace.goLive() : workspace.history()
+        }
+        Tool {
+          visible: !workspace.service.busy
+          iconText: "󰒓"
+          hint: workspace.tr.t("setup")
+          onClicked: {
+            workspace.goLive()
+            workspace.setup = true
+          }
+        }
+      }
+
+      RowLayout {
+        id: options
+        visible: !workspace.browsing && !workspace.reading
+        anchors.left: parent.left
+        anchors.leftMargin: workspace.compact ? Style.space(10) :
+            (workspace.LayoutMirroring.enabled ? actions.width - slot.x - slot.width : slot.x) + Style.space(16)
+        anchors.right: parent.right
+        anchors.rightMargin: workspace.compact ? Style.space(10) : parent.width - anchors.leftMargin - slot.width + Style.space(14)
+        y: workspace.compact ? Style.space(workspace.tiny ? 33 : 39) : Style.space(8)
+        height: Style.space(28)
+        spacing: Style.space(3)
+        Item {
+          Layout.fillWidth: true
+          Layout.preferredWidth: Math.max(0, options.width - Style.space(550))
+          Layout.minimumWidth: 0
+          visible: !workspace.compact
+        }
+        Chooser {
+          desk: workspace
+          kind: "engine"
+          Layout.fillWidth: true
+          Layout.preferredWidth: Style.space(workspace.tiny ? 116 : 171)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(172)
+          Layout.minimumWidth: 0
+        }
+        Chooser {
+          desk: workspace
+          kind: "mode"
+          Layout.fillWidth: true
+          Layout.preferredWidth: Style.space(112)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(112)
+          Layout.minimumWidth: 0
+        }
+        Chooser {
+          desk: workspace
+          kind: "source"
+          compact: workspace.tiny
+          Layout.fillWidth: true
+          Layout.preferredWidth: Style.space(workspace.tiny ? 64 : 118)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(120)
+          Layout.minimumWidth: 0
+        }
+        Label {
+          visible: workspace.settings.mode === "translate"
+          text: Commons.I18n.rightToLeft ? "←" : "→"
+          opacity: 0.7
+        }
+        Chooser {
+          desk: workspace
+          kind: "target"
+          visible: workspace.settings.mode === "translate"
+          compact: workspace.tiny
+          Layout.fillWidth: true
+          Layout.preferredWidth: Style.space(workspace.tiny ? 64 : 118)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(120)
+          Layout.minimumWidth: 0
+        }
+        Tool {
+          iconText: workspace.settings.mic ? "󰍬" : "󰍭"
+          hint: workspace.tr.t(workspace.settings.mic ? "micOff" : "micOn")
+          foreground: workspace.settings.mic ? workspace.accent : workspace.ink
+          active: workspace.settings.mic
+          onClicked: workspace.service.change({mic: !workspace.settings.mic})
+        }
+      }
+      Rule { width: parent.width; anchors.bottom: parent.bottom }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      Layout.margins: Style.space(8)
+      visible: !!workspace.service.problem
+      Label {
+        Layout.fillWidth: true
+        text: workspace.tr.t("error." + workspace.service.problem)
+        wrapMode: Text.Wrap
+        color: workspace.service.problem ? workspace.urgent : workspace.accent
+      }
+      Tool {
+        visible: !!workspace.service.problem && !workspace.service.busy && (!workspace.setup || ["save", "load"].includes(workspace.service.problem))
+        label: workspace.tr.t(["save", "load"].includes(workspace.service.problem) ? "retry" : "setup")
+        onClicked: workspace.showErrorAction()
+      }
+      Tool {
+        iconText: "󰅖"
+        hint: workspace.tr.t("dismiss")
+        onClicked: {
+          workspace.service.notice = ""
+          workspace.service.problem = ""
+        }
+      }
+    }
+
+    Setup {
+      id: wizard
+      desk: workspace
+      visible: workspace.setup
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      Layout.minimumHeight: 0
+    }
+    History {
+      id: sessions
+      desk: workspace
+      visible: workspace.browsing && !workspace.setup
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      Layout.margins: Style.space(12)
+    }
+
+    RowLayout {
+      visible: workspace.reading && !workspace.setup
+      Layout.fillWidth: true
+      Layout.margins: Style.space(6)
+      Tool {
+        label: workspace.tr.t("history")
+        iconText: Commons.I18n.rightToLeft ? "󰁔" : "󰁍"
+        onClicked: workspace.history()
+      }
+      Label {
+        Layout.fillWidth: true
+        text: workspace.archiveInfo ? workspace.date(workspace.archiveInfo.t) : ""
+        horizontalAlignment: Text.AlignHCenter
+      }
+      Tool { label: workspace.tr.t("back"); onClicked: workspace.goLive() }
+    }
+
+    Reading {
+      id: live
+      desk: workspace
+      visible: !workspace.setup && workspace.page === "live"
+      archive: false
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      Layout.minimumHeight: 0
+    }
+    Reading {
+      id: past
+      desk: workspace
+      visible: !workspace.setup && workspace.reading
+      archive: true
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      Layout.minimumHeight: 0
+    }
+
+    Insights {
+      service: workspace.service
+      visible: !workspace.setup && workspace.page === "live" && workspace.settings.insights
+      Layout.fillWidth: true
+      Layout.preferredHeight: Math.min(Style.space(90), Math.max(Style.space(44), workspace.height * 0.135))
+    }
+
+    Rule {
+      visible: !workspace.setup
+      Layout.fillWidth: true
+    }
+    RowLayout {
+      id: footer
+      visible: !workspace.setup && !workspace.service.notice
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.space(10)
+      Layout.rightMargin: Style.space(8)
+      Layout.preferredHeight: Style.space(workspace.tiny ? 30 : 38)
+      spacing: Style.space(4)
+      Label {
+        text: workspace.receiving && workspace.receiving.leaves ? "󰅟" : "󰌾"
+        opacity: 0.78
+        font.pixelSize: Style.font.icon
+      }
+      Label {
+        text: workspace.privacy(workspace.receiving)
+        Layout.fillWidth: true
+        Layout.preferredWidth: 0
+        Layout.minimumWidth: 0
+        font.pixelSize: Style.font.bodySmall
+        opacity: 0.85
+      }
+      Tool {
+        iconText: "󰻞"
+        hint: workspace.tr.t("showBoth")
+        visible: !workspace.browsing && (workspace.reading ? past.translating : live.translating) &&
+                 (!workspace.settings.showSource || !workspace.settings.showTarget)
+        onClicked: workspace.service.change({showSource: true, showTarget: true})
+      }
+      Tool {
+        iconText: (workspace.reading ? past.columns : live.columns) ? "󰕰" : "󰕯"
+        hint: workspace.tr.t("choose.layout").arg(workspace.tr.t("layout." + workspace.settings.layout))
+        visible: !workspace.browsing
+        onClicked: workspace.pick(this, "layout")
+      }
+      Tool {
+        visible: !workspace.browsing && !workspace.tiny
+        hint: workspace.tr.t("smaller")
+        label: "A−"
+        onClicked: live.zoom(-1)
+      }
+      Tool {
+        visible: !workspace.browsing && !workspace.tiny
+        hint: workspace.tr.t("larger")
+        label: "A+"
+        onClicked: live.zoom(1)
+      }
+      Rule { visible: !workspace.tiny; Layout.preferredHeight: Style.space(16); Layout.margins: Style.space(4) }
+      Tool {
+        iconText: "󰌷"
+        label: workspace.compact ? "" : workspace.tr.t("connect")
+        hint: workspace.tr.t("connect")
+        onClicked: workspace.service.connectAgent()
+      }
+      Tool {
+        label: workspace.tiny ? "" : workspace.tr.t("insights")
+        iconText: workspace.tiny ? "󰌵" : ""
+        selected: workspace.settings.insights
+        hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")
+        visible: workspace.page === "live"
+        onClicked: workspace.service.change({insights: !workspace.settings.insights})
+      }
+      Ui.ToggleSwitch {
+        visible: workspace.page === "live" && !workspace.tiny
+        checked: workspace.settings.insights
+        trackHeight: Style.space(15)
+        onToggled: workspace.service.change({insights: !workspace.settings.insights})
+      }
+      Tool {
+        hint: workspace.tr.t("shortcuts")
+        iconText: "󰌌"
+        label: workspace.tiny ? "" : "F1"
+        onClicked: help.open()
+      }
+    }
+    RowLayout {
+      visible: !workspace.setup && !!workspace.service.notice
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.space(10)
+      Layout.rightMargin: Style.space(8)
+      Layout.preferredHeight: Style.space(workspace.tiny ? 30 : 38)
+      Label {
+        Layout.fillWidth: true
+        text: workspace.tr.t(workspace.service.notice)
+        font.pixelSize: Style.font.bodySmall
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
+        color: workspace.accent
+      }
+      Tool {
+        iconText: "󰅖"
+        hint: workspace.tr.t("dismiss")
+        onClicked: workspace.service.notice = ""
+      }
+    }
+  }
+}
