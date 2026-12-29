@@ -9,9 +9,10 @@ import subprocess
 import sys
 import time
 import unittest
+import wave
 from pathlib import Path
 
-from parley import paths, sessions
+from parley import paths, sessions, settings
 from private_audio import PrivateAudio, terminate
 from test_cli import SCRIPTED
 
@@ -139,7 +140,7 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         self.finish()
         self.assertAlmostEqual(time.monotonic() - started, 8, delta=2)
 
-    def test_no_device_and_no_recording_on_storage_failure(self):
+    def test_no_device_and_storage_failure_keep_session_controllable(self):
         self.launch("empty", "--device=missing-source")
         self.until(type="error", code="no-audio-device", fatal=False)
         self.until(state="reconnecting")
@@ -149,8 +150,33 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         paths.data_dir().parent.mkdir(parents=True, exist_ok=True)
         paths.data_dir().write_text("not a directory")
         self.launch("normal")
-        self.until(type="error", code="internal", fatal=True)
-        self.finish(saved=False, code=1, reason="error")
+        self.until(type="error", code="internal", fatal=False)
+        self.until(type="partial")
+        self.send(cmd="stop")
+        self.finish(saved=False)
+
+    def test_save_audio_with_one_recorder_per_track(self):
+        settings.update({"saveAudio": True})
+        self.start(mic=True)
+        for name in ("them", "me"):
+            if not any(e["type"] == "audio" and e["track"] == name for e in self.seen):
+                self.until(type="audio", track=name)
+        self.assertEqual(len(recorders(self.proc.pid)), 2)
+        self.send(cmd="configure", mic=False)
+        self.until(type="config", mic=False)
+        self.assertEqual(len(recorders(self.proc.pid)), 1)
+        tone = (b"\\0\\x20" * 8 + b"\\0\\xe0" * 8) * 750
+        subprocess.run(["paplay", "--device=a", "--raw", "--format=s16le",
+                        "--channels=1", "--rate=16000"], input=tone, check=True, timeout=30)
+        self.send(cmd="stop")
+        events = self.finish()
+        self.assertEqual(sum(e["type"] == "audio" for e in events), 2)
+        for name in ("them", "me"):
+            with wave.open(str(Path(self.started["path"]) / f"audio-{name}.wav")) as wav:
+                self.assertEqual(wav.getframerate(), 16000)
+                samples = memoryview(wav.readframes(wav.getnframes())).cast("h")
+                self.assertGreater(len(samples), 0)
+                self.assertEqual(max(samples) > 500, name == "them")
 
     def test_empty_single_instance_stale_socket_and_permissions(self):
         paths.private_dir(paths.runtime_dir())
@@ -251,6 +277,7 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         self.send(cmd="stop")
         events = self.finish()
         self.assertEqual(sum(e.get("code") == "overloaded" for e in events), 1)
+        self.assertFalse([e for e in events if e["type"] == "error" and e["code"] != "overloaded"])
         self.assertEqual((self.root / "closed").read_text().splitlines(), ["openai-live", "other"])
 
     def test_refused_change_keeps_captions_running(self):

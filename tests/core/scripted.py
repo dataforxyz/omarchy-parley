@@ -26,8 +26,7 @@ class Scripted:
 
     async def run(self, config, audio, out):
         track = config.track
-        assert track not in self.running
-        self.running.add(track)
+        self.running.add(asyncio.current_task())
         self.count[track] += 1
         try:
             out.ready()
@@ -55,7 +54,7 @@ class Scripted:
                 now = time.time()
                 out.phrase(now - 1, now, "Adiós", "Goodbye", "es")
         finally:
-            self.running.remove(track)
+            self.running.remove(asyncio.current_task())
 
     async def aclose(self):
         assert not self.running

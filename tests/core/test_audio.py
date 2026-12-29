@@ -54,6 +54,16 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
             steady.receive(noise)
         self.assertEqual(states, ["paused"])
 
+    async def test_slow_connect_keeps_the_first_words(self):
+        feed = Feed(self.fail, warning=self.fail)
+        now = asyncio.get_running_loop().time()
+        with patch("parley.audio.time.monotonic", return_value=now - 4):
+            for i in range(40):
+                feed.receive(bytes([i]) * 3200)
+        stream = chunks(feed.queue, lambda: None, warning=self.fail)
+        feed.end()
+        self.assertEqual([block[0] async for block in stream], list(range(40)))
+
     async def test_backlog_and_stale_warnings(self):
         warnings = []
         feed = Feed(self.fail, warning=warnings.append)

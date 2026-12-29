@@ -47,7 +47,9 @@ class Fake:
         self.closed.append(all(c.done for c in self.calls))
 
 
-class Switches(PrivateHome, unittest.IsolatedAsyncioTestCase):
+class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
+    save_audio = False
+
     async def asyncSetUp(self):
         self.first = Fake("openai-live")
         self.next = Fake("next")
@@ -75,7 +77,7 @@ class Switches(PrivateHome, unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(audio, "capture", capture))
         self.enterContext(patch.object(engines, "load", return_value={
             engine.info.id: engine for engine in (self.first, self.next)}))
-        self.session = core.Session(settings.DEFAULTS.copy(), None,
+        self.session = core.Session(settings.DEFAULTS | {"saveAudio": self.save_audio}, None,
                                     SimpleOutput(self.log.append))
         self.session.announce("session.started")
         self.task = asyncio.create_task(self.session.run())
@@ -106,6 +108,8 @@ class Switches(PrivateHome, unittest.IsolatedAsyncioTestCase):
     def change(self, **changes):
         self.assertTrue(self.session.command(dict(cmd="configure", **changes))["ok"])
 
+
+class Switches(Scripted):
     async def test_mic_off_during_lookup(self):
         self.change(mic=True)
         await self.until(lambda: len(self.first.calls) == 2)

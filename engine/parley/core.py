@@ -131,6 +131,7 @@ class Track:
     def receive(self, block):
         if self.stopped:
             return
+        self.session.record(self.name, block)
         previous = self.feed.queue
         self.feed.receive(block)
         if self.feed.queue is None:
@@ -184,6 +185,7 @@ class Track:
     def stop(self):
         self.stopped = True
         self.capture.cancel()
+        self.session.record(self.name, None)
         previous = self.feed.queue
         self.feed.end()
         self.disconnect(previous)
@@ -197,6 +199,7 @@ class Session:
         self.output = output
         self.journal = sessions.Journal()
         self.storage_error = False
+        self.recordings = {} if config["saveAudio"] else None
         self.state = "starting"
         self.reason = None
         self.changed = asyncio.Event()
@@ -221,6 +224,42 @@ class Session:
         return {"seconds": round(self.seconds, 6), "duration": round(duration, 3),
                 "cost": None if self.cost is None else round(self.cost, 9)}
 
+    def record(self, track, block):
+        if self.recordings is None:
+            return
+        if block is None:
+            if track in self.recordings:
+                self.recordings[track].gap = True
+            return
+        try:
+            if track not in self.recordings:
+                self.recordings[track] = sessions.Recording(track)
+            recording = self.recordings[track]
+            recording.write(audio.convert(block, sessions.RECORD_RATE))
+            if not recording.published and self.journal.saved:
+                self.publish_audio()
+        except OSError:
+            self.end_audio(failed=True)
+
+    def publish_audio(self):
+        try:
+            for track, recording in (self.recordings or {}).items():
+                if not recording.published:
+                    metadata = recording.publish(self.journal.directory)
+                    self.emit("audio", track=track, **metadata)
+        except OSError:
+            self.end_audio(failed=True)
+
+    def end_audio(self, failed=False):
+        recordings, self.recordings = self.recordings, None
+        for recording in (recordings or {}).values():
+            try:
+                recording.file.close()
+            except OSError:
+                failed = True
+        if failed:
+            self.error("internal", "Audio saving stopped. Check available disk space.")
+
     def redact(self, value):
         for secret in self.secrets:
             value = value.replace(secret, "[redacted]")
@@ -232,12 +271,14 @@ class Session:
                 value = fields[name].encode("utf-8", "replace").decode()
                 fields[name] = self.redact(value)
         item = event(kind, **fields)
+        saved = self.journal.saved
         if not self.storage_error:
             try:
                 self.journal.record(item)
             except OSError:
                 self.storage_error = True
-                self.error("internal", "Cannot save the transcript", fatal=True)
+                self.end_audio()
+                self.error("internal", "Cannot save the transcript")
         if kind == "partial" and item["text"]:
             self.partials[item["seg"]] = item
         elif kind in ("partial", "segment"):
@@ -245,6 +286,8 @@ class Session:
         elif kind in ("session.started", "config"):
             item = dict(item, path=str(self.journal.path))
         self.output(item)
+        if not saved and self.journal.saved:
+            self.publish_audio()
 
     def announce(self, kind):
         fields = {k: self.current[k] for k in settings.LIVE if k != "insights"}
@@ -451,10 +494,15 @@ class Session:
                 await self.muting
             await asyncio.gather(*(track.capture for track in self.tracks.values()),
                                  *(run.task for run in self.runs), return_exceptions=True)
+            self.end_audio()
             self.retire(self.engine)
             await asyncio.gather(*self.closing.values())
             timer.cancel()
             await asyncio.gather(timer, return_exceptions=True)
+            try:
+                self.journal.discard_empty()
+            except OSError:
+                self.error("internal", "Cannot remove the empty session")
             self.emit("session.ended", reason=self.reason, complete=self.complete,
                       saved=self.journal.saved and not self.storage_error, **self.usage())
         return int(self.reason == "error")

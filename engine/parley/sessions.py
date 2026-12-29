@@ -1,20 +1,23 @@
 """Private session journals, their human-readable companion, and live queries."""
+import errno
 import fcntl
 import json
 import os
 import shutil
 import socket
 import stat
+import struct
+import tempfile
 import time
 import uuid
 import unicodedata
 from collections import deque
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime
 
 from . import paths
 
-_DURABLE = {"session.started", "config", "segment", "insight", "error", "session.ended"}
+_DURABLE = {"session.started", "config", "audio", "segment", "insight", "error", "session.ended"}
 _DIR = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
 
 
@@ -62,6 +65,82 @@ def _append(directory, name):
                      "a", encoding="utf-8", buffering=1)
 
 
+RECORD_RATE = 16000
+_HEADER = struct.Struct("<4sI4s4sIHHIIHH4sI")
+
+
+def _write(fd, data, offset):
+    if os.pwrite(fd, data, offset) != len(data):
+        raise OSError("short recording write")
+
+
+class Recording:
+    """An unnamed sparse file until the first words give it a session directory."""
+
+    def __init__(self, track):
+        self.name = f"audio-{track}.wav"
+        self.file = tempfile.TemporaryFile(dir=paths.private_dir(paths.data_dir()))
+        self.published = False
+        self.start = None
+        self.size = 0
+        self.gap = False
+
+    def write(self, pcm):
+        when = time.time() - len(pcm) / (2 * RECORD_RATE)
+        if self.start is None:
+            self.start = when
+        # Count samples, not event-loop jitter. Re-anchor after device loss or
+        # a mic toggle. A recorder restart can also leave a gap without an EOF.
+        elapsed = round((when - self.start) * RECORD_RATE)
+        if self.gap or elapsed > self.size // 2 + RECORD_RATE // 4:
+            self.size = max(self.size, elapsed * 2)
+            self.gap = False
+        end = self.size + len(pcm)
+        if end + 36 > 0xffffffff:
+            raise OSError("WAV size limit")
+        fd = self.file.fileno()
+        if pcm.count(0) == len(pcm):
+            os.ftruncate(fd, _HEADER.size + end)
+        else:
+            _write(fd, pcm, _HEADER.size + self.size)
+        self.size = end
+        _write(fd, _HEADER.pack(b"RIFF", end + 36, b"WAVE", b"fmt ", 16, 1, 1, RECORD_RATE,
+                                RECORD_RATE * 2, 2, 16, b"data", end), 0)
+
+    def publish(self, directory):
+        # Copy only allocated extents. Unlike a named temp file, the staging
+        # recording cannot survive SIGKILL if nobody ever says a word.
+        flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        dest = os.open(self.name, flags, 0o600, dir_fd=directory)
+        try:
+            src = self.file.fileno()
+            size = _HEADER.size + self.size
+            os.ftruncate(dest, size)
+            pos = 0
+            while pos < size:
+                try:
+                    pos = os.lseek(src, pos, os.SEEK_DATA)
+                except OSError as exc:
+                    if exc.errno == errno.ENXIO:
+                        break  # trailing hole
+                    raise
+                end = min(size, os.lseek(src, pos, os.SEEK_HOLE))
+                os.lseek(dest, pos, os.SEEK_SET)
+                while pos < end:
+                    count = os.sendfile(dest, src, pos, end - pos)
+                    if not count:
+                        raise OSError("short recording copy")
+                    pos += count
+            self.file.close()
+            self.file = os.fdopen(dest, "r+b")
+            self.published = True
+        except OSError:
+            os.close(dest)
+            os.unlink(self.name, dir_fd=directory)
+            raise
+        return dict(file=self.name, start=self.start, rate=RECORD_RATE)
+
+
 class Journal:
     """Reserve the id under the engine lock. Defer all writes until the first word."""
 
@@ -74,6 +153,7 @@ class Journal:
             self.id = f"{base}-{suffix}"
         self.path = paths.session_dir(self.id)
         self.saved = False
+        self.has_words = False
         self.pending = deque()
         self.directory = self.log = self.transcript = None
 
@@ -99,11 +179,20 @@ class Journal:
             self.pending.append(event)
             return
         self.log.write(json.dumps(event, ensure_ascii=False) + "\n")
+        if kind == "segment":
+            self.has_words = True
         if kind in ("segment", "insight"):
             self.transcript.write(readable(event) + "\n")
-
         elif kind == "session.ended":
             self._reorder()
+
+    def discard_empty(self):
+        # The only provisional turn may have been retracted by its provider.
+        if self.directory is not None and not self.has_words:
+            with _directory(self.id) as (parent, folder):
+                if os.path.samestat(os.fstat(self.directory), os.fstat(folder)):
+                    shutil.rmtree(self.id, dir_fd=parent)
+            self.saved = False
 
     def _reorder(self):
         # Publish a complete transcript in a single rename. A crash leaves the
@@ -123,9 +212,11 @@ class Journal:
     def close(self):
         for file in (self.log, self.transcript):
             if file:
-                file.close()
+                with suppress(OSError):
+                    file.close()
         if self.directory is not None:
             os.close(self.directory)
+            self.directory = None
 
 
 @contextmanager
