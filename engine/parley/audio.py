@@ -102,8 +102,11 @@ async def _record(device, rate, ready, receive):
             async with asyncio.timeout(3):
                 block = first + await proc.stdout.readexactly(rate // 10 * 2 - len(first))
                 first = b""
-            if stamp is None:
-                stamp = time.time() - .1
+            # Count samples so buffering cannot blur the times, but follow the
+            # clock again after the computer slept or its time was corrected.
+            now = time.time() - .1
+            if stamp is None or abs(now - stamp) > 2:
+                stamp = now
             receive(Chunk(block, stamp))
             stamp += .1
 

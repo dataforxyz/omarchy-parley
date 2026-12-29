@@ -2,10 +2,13 @@ import asyncio
 import json
 import math
 import subprocess
+import types
 import unittest
 from array import array
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
+from parley import audio
 from parley.audio import RATE, Feed, Resampler, capture, chunks
 from parley.vad import rms
 from private_audio import PrivateAudio, terminate
@@ -83,6 +86,25 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
         feed.end()
         self.assertEqual([block async for block in stream], [b"\xff\x03"])
         self.assertIn("missed", warnings)
+
+
+class CaptureClock(unittest.IsolatedAsyncioTestCase):
+    async def test_times_follow_the_clock_after_sleep(self):
+        proc = types.SimpleNamespace(stdout=asyncio.StreamReader())
+        proc.stdout.feed_data(bytes(RATE // 10 * 2 * 5))
+        proc.stdout.feed_eof()
+
+        @asynccontextmanager
+        async def child(*args):
+            yield proc
+
+        blocks = []
+        # Late by a little: count samples. Late by an hour: the computer slept.
+        with patch.object(audio, "_child", child), \
+                patch.object(audio.time, "time", side_effect=[100.1, 100.7, 100.3, 3700.1, 3700.2]):
+            with self.assertRaises(asyncio.IncompleteReadError):
+                await audio._record("a", RATE, asyncio.Event(), blocks.append)
+        self.assertEqual([round(b.t, 3) for b in blocks], [100, 100.1, 100.2, 3700, 3700.1])
 
 
 class Devices(PrivateAudio, unittest.IsolatedAsyncioTestCase):
