@@ -13,6 +13,10 @@ class Output:
         self.started = asyncio.Event()
         self.deltas = []
         self.phrases = []
+        self.turns = []
+        self.warnings = []
+        self.seconds = 0
+        self.handed_over = asyncio.Event()
 
     def ready(self):
         assert not self.started.is_set()
@@ -21,11 +25,25 @@ class Output:
     def text(self, side, delta, lang=None):
         self.deltas.append((side, delta, lang))
 
+    def turn(self, side, turn, text, final=False, lang=None):
+        self.turns.append((side, turn, text, final, lang))
+
+    def sent(self, seconds):
+        self.seconds += seconds
+
+    def handover(self):
+        assert not self.handed_over.is_set()
+        self.handed_over.set()
+
+    def warning(self, code, detail=""):
+        self.warnings.append((code, detail))
+
     def phrase(self, start, end, source=None, target=None, lang=None):
         self.phrases.append((start, end, source, target, lang))
 
     def transcript(self, side):
-        return "".join(text for key, text, _ in self.deltas if key == side)
+        finals = [text.strip() for key, _, text, final, _ in self.turns if key == side and final and text]
+        return " ".join(finals) or "".join(text for key, text, _ in self.deltas if key == side)
 
 
 async def chunks(count=2, rate=24000):

@@ -3,7 +3,7 @@ import base64
 import unittest
 
 from fake import SOURCE, TARGET
-from support import chunks, run
+from support import Output, chunks, run
 from parley.engines.base import EngineError
 from parley.engines.google_live import ENGINE
 
@@ -17,7 +17,9 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
             setup = (await peer.receive())["setup"]
             self.assertEqual(setup, {
                 "model": "models/gemini-4-live-translate",
-                "generationConfig": {"responseModalities": ["AUDIO"], "translationConfig": {
+                "generationConfig": {"responseModalities": ["AUDIO"],
+                                     "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}},
+                                     "translationConfig": {
                     "targetLanguageCode": "en", "echoTargetLanguage": True}},
                 "inputAudioTranscription": {}, "outputAudioTranscription": {},
             })
@@ -41,7 +43,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(out.started.is_set())
         self.assertEqual(out.deltas, [("source", "Hola", "es"), ("target", "Hello", "en")])
 
-    async def test_transcribe_only_final_verbatim(self):
+    async def test_transcribe_replaces_interim_with_final_verbatim(self):
         async def handler(peer):
             peer.upgrade()
             self.assertEqual((await peer.receive())["setup"], {
@@ -50,33 +52,67 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 "inputAudioTranscription": {"languageCodes": ["es-419"]},
             })
             peer.send({"setupComplete": {}})
-            while "audio" in (await peer.receive())["realtimeInput"]:
-                peer.send({"serverContent": {"interimInputTranscription": {"text": "Ola"}}})
+            for text in ("Ola", "Hola tú"):
+                await peer.receive()
+                peer.send({"serverContent": {"interimInputTranscription": {"text": text}}})
+            self.assertEqual(await peer.receive(), {"realtimeInput": {"audioStreamEnd": True}})
+            peer.send({"serverContent": {"turnComplete": True}})
             peer.send({"serverContent": {"inputTranscription": {"text": "Hola", "languageCode": "es-419"}}})
+            peer.send({"serverContent": {"interimInputTranscription": {"text": "Adiós"}}})
+            peer.send({"serverContent": {"inputTranscription": {"text": "Adiós."}}})
             peer.frame(8)
             self.assertEqual(await peer.read_frame(), (8, b""))
 
         out = await run(ENGINE, handler, "transcribe", source="es-419")
-        self.assertEqual(out.deltas, [("source", "Hola", "es-419")])
+        self.assertFalse(out.deltas)
+        self.assertEqual([(t[2], t[3]) for t in out.turns], [
+            ("Ola", False), ("Hola tú", False), ("Hola", True), ("Adiós", False), ("Adiós.", True)])
+        self.assertEqual(len({t[1] for t in out.turns[:3]}), 1)
+        self.assertEqual(out.turns[2][-1], "es-419")
+        self.assertNotEqual(out.turns[2][1], out.turns[3][1])
+        self.assertEqual(out.turns[3][1], out.turns[4][1])
 
-    async def test_go_away_ends_cleanly_then_reconnects(self):
+    async def test_go_away_drains_before_closing(self):
+        out = Output()
+
         async def handler(peer):
             peer.upgrade()
             await peer.receive()
             peer.send({"setupComplete": {}})
             await peer.receive()
-            peer.send({"goAway": {"timeLeft": "30s"}})
-            self.assertEqual(await peer.read_frame(), (8, b"\x03\xe8"))
+            peer.send({"goAway": {"timeLeft": "1.5s"}})
+            peer.send({"goAway": {"timeLeft": "9s"}})
+            self.assertEqual(await peer.receive(), {"realtimeInput": {"audioStreamEnd": True}})
+            peer.send({"serverContent": {"outputTranscription": {"text": "forty."}}})
+            async with asyncio.timeout(3):
+                self.assertEqual(await peer.read_frame(), (8, b"\x03\xe8"))
             peer.frame(8)
 
         async def audio():
             yield bytes(3200)
-            await asyncio.Event().wait()
+            await out.handed_over.wait()
 
-        with self.assertRaises(EngineError) as result:
-            await run(ENGINE, handler, audio=audio())
-        self.assertEqual(result.exception.code, "network")
-        self.assertFalse(result.exception.fatal)
+        await run(ENGINE, handler, audio=audio(), out=out)
+        self.assertTrue(out.handed_over.is_set())
+        self.assertEqual(out.transcript("target"), "forty.")
+
+    async def test_incomplete_verbatim_turn_on_drain(self):
+        async def handler(peer):
+            peer.upgrade()
+            await peer.receive()
+            peer.send({"setupComplete": {}})
+            while "audio" in (await peer.receive())["realtimeInput"]:
+                pass
+            peer.send({"serverContent": {"interimInputTranscription": {"text": "Perhaps"}}})
+            peer.frame(8)
+            await peer.read_frame()
+
+        with self.assertRaises(EngineError):
+            await run(ENGINE, handler, "transcribe")
+
+    def test_source_hints_and_speech_notice(self):
+        self.assertEqual(ENGINE.info.source_modes, ("transcribe",))
+        self.assertIn("discards", " ".join(ENGINE.info.notes))
 
     async def test_close_codes_and_redaction(self):
         for code, reason, expected in [

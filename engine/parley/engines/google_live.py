@@ -31,7 +31,9 @@ class GoogleLive:
         # Transcribe: (3600 * 25 * $2.50 + 60 * 175 text tokens * $15) / 1e6.
         cost_per_hour={"transcribe": 0.3825, "translate": 2.205},
         leaves_computer=True, sources=SOURCES, targets=TARGETS, provider="google", rate=16000,
-        notes=("Translation detects the input language automatically. Hints apply to transcription.",
+        source_modes=("transcribe",),
+        notes=("Google generates translated speech that Parley discards.",
+               "Translation detects the input language automatically. Hints apply to transcription.",
                "Paid tier estimate. Actual cost depends on output length.",
                "Google may use free-tier content to improve its products."),
     )
@@ -51,6 +53,7 @@ class GoogleLive:
                 "inputAudioTranscription": {}, "outputAudioTranscription": {},
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}},
                     "translationConfig": {"targetLanguageCode": config.target, "echoTargetLanguage": True},
                 },
             }
@@ -73,26 +76,44 @@ class GoogleLive:
                 }}})
             await socket.send_json({"realtimeInput": {"audioStreamEnd": True}})
 
-        def receive(event):
+        turn = 1
+        interim = False
+
+        def receive(event, limit):
+            nonlocal turn, interim
             if "setupComplete" in event and not ready.is_set():
                 out.ready()
                 ready.set()
-            content = event.get("serverContent", {})
-            # Verbatim inputTranscription is append-only. Interim hypotheses
-            # can be replaced in full, which Output.text cannot represent.
-            source = content.get("inputTranscription", {})
-            target = content.get("outputTranscription", {})
-            if source.get("text"):
-                out.text("source", source["text"], source.get("languageCode"))
-            if translate and target.get("text"):
-                out.text("target", target["text"], target.get("languageCode") or config.target)
             if "goAway" in event:
-                raise EngineError("network", "Google requested a new session")
+                left = event["goAway"].get("timeLeft", "10s")
+                limit.shorten(float(left.removesuffix("s")), notice=True)
+            content = event.get("serverContent", {})
+            if translate:
+                source = content.get("inputTranscription", {})
+                target = content.get("outputTranscription", {})
+                if source.get("text"):
+                    out.text("source", source["text"], source.get("languageCode"))
+                if target.get("text"):
+                    out.text("target", target["text"], target.get("languageCode") or config.target)
+                return
+
+            # Verbatim input has no item id. Each inputTranscription finalizes
+            # one utterance independently of the model's turnComplete event.
+            for field, final in (("interimInputTranscription", False), ("inputTranscription", True)):
+                if field in content:
+                    part = content[field]
+                    out.turn("source", str(turn), part.get("text", ""), final, part.get("languageCode"))
+                    interim = not final
+                    if final:
+                        turn += 1
 
         # Transcripts can follow turnComplete. Google documents a five-second
         # drain after audioStreamEnd, with no session.closed acknowledgement.
         await ws.stream(http.endpoint("google", PATH, websocket=True), headers,
-                        {"setup": setup}, send, receive, drain=5, require_end=False)
+                        {"setup": setup}, send, receive, out=out,
+                        seconds=3600 if translate else 600, drain=5, require_end=False)
+        if interim:
+            raise EngineError("network", "Final transcription missing")
 
 
 ENGINE = GoogleLive()
