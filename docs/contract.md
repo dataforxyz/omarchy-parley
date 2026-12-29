@@ -99,7 +99,7 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 | `follow [--session ID]` | prints segments as they arrive, waits for the next session if none | agent |
 | `insight TEXT [--from NAME]` | posts to the live session; `insight -` reads one line from stdin | agent |
 | `setup speakers [--status / --remove]` | speaker models, same rules and output as `setup local` | local |
-| `speakers ID [--count N] [--json]`, `speakers ID --name N=NAME` | identify or name the speakers in a saved recording | local |
+| `speakers ID [--count N / --show / --name N]` | identify or name the speakers in a saved recording | local |
 | `prompt [--proactive]` | prints the ready-to-paste agent prompt | agent |
 | `mcp` | stdio MCP server | agent |
 
@@ -138,6 +138,11 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 Off by default. With `saveAudio` on, the core also writes what it records, one file per track: `audio-them.wav` and `audio-me.wav`, 16 kHz mono PCM16, 0600. Sample `n` was heard at `start + n / rate`, where `start` is Unix seconds from the `audio` event. Pauses and lost devices are left as holes in the file, so times stay true and silence takes no disk space. The header may be stale after a crash, so readers go by the size of the file. Turning the microphone off ends its recording at once too. `configure` does not take `saveAudio`; it applies from the next session. Deleting a session deletes its audio.
 
 `speakers.json`: `{"v":1,"tracks":{"them":[{"start":…,"end":…,"speaker":1}, …]},"segments":{"<seg>":1},"names":{"1":"Ana"}}`, written atomically, 0600. Times are Unix seconds. `segments` gives the best speaker for each source and target segment of that track, and leaves out the ones that are unclear. Everything runs on this computer.
+
+- `speakers ID --show --json` prints `speakers.json`, or exits 3 when there is none.
+- `speakers ID [--count N] --json` identifies them: lines of `{"type":"progress","done":<seconds>,"total":<seconds>}`, then `{"type":"done"}` or `{"type":"error","code":…,"detail":…}` with `code` one of `not-set-up`, `no-audio`, `live`, `internal`. SIGTERM cancels it and leaves any earlier result alone.
+- `speakers ID --name N --json` reads the name from stdin (empty clears it) and prints the new `speakers.json`. In a terminal, `--name N=NAME` also works.
+- `setup speakers` behaves and prints exactly like `setup local`.
 
 ## Shell plugin
 
