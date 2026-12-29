@@ -25,6 +25,10 @@ while line := stream.readline():
         print("x" * 65536, flush=True)
     elif command == "noise":
         print("null", flush=True)
+    elif command == "uncertain":
+        print('{"missed":true}', flush=True)
+    elif command == "untranslated":
+        print('{"source":"hola","target":null,"lang":"es"}', flush=True)
     elif command == "unsupported":
         print('{"unsupported":true}', flush=True)
     else:

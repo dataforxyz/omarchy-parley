@@ -69,6 +69,19 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.out.phrase.call_args.kwargs["source"], "uno")
         self.assertEqual(other.phrase.call_args.kwargs["target"], "dos")
 
+    async def test_two_runs_of_the_same_track_can_overlap(self):
+        old, new = self.out, mock.Mock()
+        await asyncio.gather(
+            self.engine.run(CONFIG, audio(b"hola"), old),
+            self.engine.run(EngineConfig("transcribe", "fr", "es", "them"), audio(b"salut"), new))
+        old.phrase.assert_called_once_with(1234.5, 1235.0, source="hola", target="hello", lang="es")
+        new.phrase.assert_called_once_with(1234.5, 1235.0, source="salut", target=None, lang="fr")
+
+    async def test_partial_loss_warns_and_preserves_original(self):
+        await self.engine.run(CONFIG, audio(b"uncertain", b"untranslated"), self.out)
+        self.assertEqual([item.args[0] for item in self.out.warning.call_args_list], ["missed"] * 2)
+        self.out.phrase.assert_called_once_with(1234.5, 1235.0, source="hola", target=None, lang="es")
+
     async def test_bad_config_and_automatic_detection(self):
         with self.assertRaises(EngineError) as error:
             await self.engine.run(EngineConfig("translate", "xx", "en", "them"), audio(), self.out)
@@ -105,8 +118,9 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(worker.returncode)
 
     async def test_drain_deadline(self):
-        await asyncio.wait_for(self.engine.run(CONFIG, audio(b"hang"), self.out), 8)
-        self.assertEqual(self.out.warning.call_args.args[0], "overloaded")
+        with self.assertRaises(EngineError):
+            await asyncio.wait_for(self.engine.run(CONFIG, audio(b"hang"), self.out), 8)
+        self.assertEqual(self.out.warning.call_args.args[0], "missed")
         self.assertIsNone(self.engine._process)
 
 

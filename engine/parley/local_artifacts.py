@@ -107,9 +107,13 @@ def wheels():
     tag = "cp%d%d" % sys.version_info[:2]
     if getattr(sys, "abiflags", ""):
         return ()
+    return _files(_WHEELS.get((tag, platform.machine()), ()))
+
+
+def _files(rows):
     return tuple(File(path.rsplit("/", 1)[1], "https://files.pythonhosted.org/packages/" + path,
                       size, digest)
-                 for size, digest, path in _WHEELS.get((tag, platform.machine()), ()))
+                 for size, digest, path in rows)
 
 
 _WHISPER = ("https://huggingface.co/Systran/faster-whisper-small/resolve/"
@@ -134,4 +138,57 @@ MODELS = (
     File("small/mel_filters.npz", "https://raw.githubusercontent.com/openai/whisper/"
          "86098128c0b4f24f0e2aa2994de830614b474227/whisper/assets/mel_filters.npz", 4271,
          "7450ae70723a5ef9d341e3cee628c7cb0177f36ce42c44b7ed2bf3325f0f6d4c"),
+)
+
+
+# sherpa-onnx 2.0.4 has one Python extension and an ABI-independent core wheel.
+_SPEAKER_CORE = {
+    "x86_64": (11797675, "085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698",
+        "eb/49/72fc824414b42d3f0729f9b6ed7f43c1c506b085b0f927f6217ebcbe6c02/"
+        "sherpa_onnx_core-2.0.4-py3-none-manylinux2014_x86_64.whl"),
+    "aarch64": (14456127, "a3660eb06de68740740877fc9362ef871f2ea37f9bc4b9daf1b6309f5ede54a0",
+        "5a/70/2f2e7e829a55e445dd63ab1833e4fdb7853f22eb35d165dff7175356ffec/"
+        "sherpa_onnx_core-2.0.4-py3-none-manylinux2014_aarch64.whl"),
+}
+_SPEAKER_PYTHON = {
+    ("cp312", "x86_64"): (5154874, "7b36dccf08068325026bd5424213c531620a2439b0e3486d8846e21a024d7210",
+        "43/73/eb35466015d61ef29a1e6f5c10fdc7ebf151108101e58e9082a5243d8f2c/"
+        "sherpa_onnx-2.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"),
+    ("cp312", "aarch64"): (4901162, "8ec2a24f41c9a7d2f0d46ceb063d2d79e001bd395b1268f748b47f3bafa1589a",
+        "82/a6/d17b2b4eb2ba6dfdd9c085147488366b7f32f746bbec06136d5d4dc84c6d/"
+        "sherpa_onnx-2.0.4-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"),
+    ("cp313", "x86_64"): (5155286, "95bdde099e4dceb73d8579ee4a3840d0493522434345b80408f12cd1e2137079",
+        "6a/ca/f4ddeaa7ac802ff2097fa5535149ece68765334f6dc707d8e6373fe7a36e/"
+        "sherpa_onnx-2.0.4-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"),
+    ("cp313", "aarch64"): (4901122, "e6d37cbc0c68f944e22dd920b26dcabf7a83c395ed05d99165c06ab8c1fc83e8",
+        "1d/98/85fec18177d519e7a78f5dfea45455334785c65a99017c4231559c0aaac4/"
+        "sherpa_onnx-2.0.4-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"),
+    ("cp314", "x86_64"): (5160487, "2995513aec4686ff2f47b50550a08455120543bf7093abdf69c0dc2aa13da901",
+        "d1/44/58b27ae47779c51bc4a4b530f8cfa4971dced655ebd5457fb15d9ec00df7/"
+        "sherpa_onnx-2.0.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"),
+    ("cp314", "aarch64"): (4904983, "4b624339ed3d98a72b76625d4dfde0743b191812e581227bbafb3301e6afad2a",
+        "3b/17/1c59e757a2362b853b1fd1e320b46d164e0ba636feb59476b08c561d7993/"
+        "sherpa_onnx-2.0.4-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"),
+}
+
+
+def speaker_wheels():
+    tag = "cp%d%d" % sys.version_info[:2]
+    arch = platform.machine()
+    if sys.abiflags or (tag, arch) not in _SPEAKER_PYTHON:
+        return ()
+    return _files((_SPEAKER_CORE[arch], _SPEAKER_PYTHON[tag, arch]))
+
+
+_SEGMENTATION = ("https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/"
+                 "resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/")
+SPEAKER_MODELS = (
+    File("segmentation.onnx", _SEGMENTATION + "model.onnx", 5992913,
+         "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"),
+    File("LICENSE", _SEGMENTATION + "LICENSE", 1061,
+         "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba"),
+    # WeSpeaker ResNet34-LM, CC BY 4.0. See docs/speakers.md for attribution.
+    File("speaker.onnx", "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+         "speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx", 26530589,
+         "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
 )

@@ -31,7 +31,7 @@ async def _read(process):
 
 
 def _validate(result, source, target):
-    if result is None or result == {"unsupported": True}:
+    if result is None or result in ({"unsupported": True}, {"missed": True}):
         return
     if not isinstance(result, dict) or result.keys() != {"source", "target", "lang"}:
         raise ValueError("Malformed worker reply")
@@ -142,8 +142,13 @@ class Local:
                         if not result:
                             continue
                         if result.get("unsupported"):
-                            out.warning("unsupported-language", "Try setting the spoken language.")
+                            out.warning("missed", "Unknown language. Try setting the spoken language.")
                             continue
+                        if result.get("missed"):
+                            out.warning("missed", "Could not understand a phrase.")
+                            continue
+                        if target and not result["target"]:
+                            out.warning("missed", "Could not translate a phrase.")
                         previous = result["lang"]
                         out.phrase(phrase.start, phrase.end, **result)
                 finally:
@@ -151,7 +156,11 @@ class Local:
                     with suppress(asyncio.CancelledError):
                         await producer
         except TimeoutError:
-            out.warning("overloaded", "Skipped unfinished audio while stopping.")
+            out.warning("missed", "Local captions did not finish before stopping.")
+            raise EngineError("internal", "Final local phrases timed out.") from None
+        except EngineError:
+            out.warning("missed", "Local captions were interrupted.")
+            raise
         except asyncio.CancelledError:
             if self._runs == 1:
                 await self.aclose()

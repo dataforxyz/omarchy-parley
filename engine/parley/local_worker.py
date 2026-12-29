@@ -77,11 +77,13 @@ class Models:
             max_length=96, no_repeat_ngram_size=4,
         )[0]
         tokens = result.sequences[0]
-        if result.no_speech_prob > 0.6 or result.scores[0] < -1.0 or len(tokens) >= 90:
+        if result.no_speech_prob > 0.6:
             return None
+        if result.scores[0] < -1.0 or len(tokens) >= 90:
+            return ""  # speech was likely present, but the guess is unsafe
         data = bytes(self.decoder[c] for token in tokens if not token.startswith("<|")
                      for c in token)
-        return data.decode("utf-8", "replace").strip() or None
+        return data.decode("utf-8", "replace").strip()
 
     def _translate(self, text, source, target):
         if self.translator is None:
@@ -107,13 +109,15 @@ class Models:
             if source not in SOURCES:
                 return {"unsupported": True}
         text = self._speech(encoded, source, "transcribe")
-        if not text:
+        if text is None:
             return None
+        if not text:
+            return {"missed": True}
         translation = None
         if source == target:
             translation = text
         elif target == "en":
-            translation = self._speech(encoded, source, "translate")
+            translation = self._speech(encoded, source, "translate") or None
         elif target:
             translation = self._translate(text, source, target)
         return dict(source=text, target=translation, lang=source)
