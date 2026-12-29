@@ -44,6 +44,8 @@ Closing the window stops captions. Press <kbd>F1</kbd> in the window for every s
 | **Google Live** | Word by word, with many languages | $0.38 captions, $2.21 with translation |
 | **Local** | Private and offline after the download, a phrase at a time | Free |
 
+If you know which language they will speak, choose it instead of **Auto**. It matters most for captions without translation, where OpenAI Live can take a very short phrase for another language.
+
 Prices are estimates for one track. The microphone is a second track, so it can double the cost. Long silences pause the paid engines. Your provider's bill is the final word.
 
 ### Open it with a shortcut
