@@ -1,4 +1,3 @@
-pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
@@ -13,12 +12,17 @@ FocusScope {
   readonly property var tr: service.strings
   readonly property var settings: service.settings
   readonly property var engine: service.engine
+  // During a live switch, wait for the engine to acknowledge that it has
+  // drained the previous provider before changing the audio disclosure.
+  readonly property var receiving: service.active && service.live.config.engine
+    ? (service.engines.find(e => e.id === service.live.config.engine) || engine) : engine
   readonly property bool compact: width < Style.space(880)
   readonly property bool tiny: width < Style.space(580)
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
   readonly property color urgent: Commons.Color.urgent
-  property bool setup: service.needsSetup && !service.busy
+  property bool setup: false
+  Component.onCompleted: setup = service.needsSetup && !service.busy
   property string page: "live"
   readonly property bool browsing: page === "history"
   readonly property bool reading: page === "archive"
@@ -44,15 +48,20 @@ FocusScope {
     return new Date(timestamp * 1000).toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
   }
   function provider(e) {
-    return e?.provider === "openai" ? "OpenAI" : e?.provider === "google" ? "Google" : e?.provider || e?.label || ""
+    if (!e) return ""
+    return e.provider === "openai" ? "OpenAI" : e.provider === "google" ? "Google" : e.provider || e.label || ""
   }
   function privacy(e) {
-    return e?.leaves ? tr.t("cloud").arg(provider(e)) : tr.t("private")
+    return e && e.leaves ? tr.t("cloud").arg(provider(e)) : tr.t("private")
   }
   function engineSummary(e) {
     const mode = e.modes.includes(settings.mode) ? settings.mode : e.modes[0]
     const cost = e.cost[mode]
     return Number.isFinite(cost) ? tr.t("estimate").arg(privacy(e)).arg(Commons.I18n.formatNumber(cost, 2)) : privacy(e)
+  }
+  readonly property real hourly: {
+    const price = engine && engine.cost[settings.mode]
+    return Number.isFinite(price) ? price * (settings.mic ? 2 : 1) : 0
   }
   function pick(button, kind) { picker.show(button, kind) }
   function goLive() {
@@ -214,8 +223,10 @@ FocusScope {
           opacity: 0.8
         }
         Label {
-          visible: Number.isFinite(workspace.service.cost)
-          text: workspace.tr.t("spent").arg(Commons.I18n.formatNumber(workspace.service.cost, 2))
+          visible: Number.isFinite(workspace.service.cost) || workspace.hourly > 0
+          text: Number.isFinite(workspace.service.cost)
+            ? workspace.tr.t("spent").arg(Commons.I18n.formatNumber(workspace.service.cost, 2))
+            : workspace.tr.t("hourly").arg(Commons.I18n.formatNumber(workspace.hourly, 2))
           opacity: 0.8
         }
         Item {
@@ -252,11 +263,18 @@ FocusScope {
         y: workspace.compact ? Style.space(workspace.tiny ? 33 : 39) : Style.space(8)
         height: Style.space(28)
         spacing: Style.space(3)
+        Item {
+          Layout.fillWidth: true
+          Layout.preferredWidth: Math.max(0, options.width - Style.space(550))
+          Layout.minimumWidth: 0
+          visible: !workspace.compact
+        }
         Chooser {
           desk: workspace
           kind: "engine"
           Layout.fillWidth: true
           Layout.preferredWidth: Style.space(workspace.tiny ? 116 : 171)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(172)
           Layout.minimumWidth: 0
         }
         Chooser {
@@ -264,6 +282,7 @@ FocusScope {
           kind: "mode"
           Layout.fillWidth: true
           Layout.preferredWidth: Style.space(112)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(112)
           Layout.minimumWidth: 0
         }
         Chooser {
@@ -272,6 +291,7 @@ FocusScope {
           compact: workspace.tiny
           Layout.fillWidth: true
           Layout.preferredWidth: Style.space(workspace.tiny ? 64 : 118)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(120)
           Layout.minimumWidth: 0
         }
         Label {
@@ -286,6 +306,7 @@ FocusScope {
           compact: workspace.tiny
           Layout.fillWidth: true
           Layout.preferredWidth: Style.space(workspace.tiny ? 64 : 118)
+          Layout.maximumWidth: workspace.compact ? options.width : Style.space(120)
           Layout.minimumWidth: 0
         }
         Tool {
@@ -397,12 +418,12 @@ FocusScope {
       Layout.preferredHeight: Style.space(workspace.tiny ? 30 : 38)
       spacing: Style.space(4)
       Label {
-        text: workspace.engine?.leaves ? "󰅟" : "󰌾"
+        text: workspace.receiving && workspace.receiving.leaves ? "󰅟" : "󰌾"
         opacity: 0.78
         font.pixelSize: Style.font.icon
       }
       Label {
-        text: workspace.privacy(workspace.engine)
+        text: workspace.privacy(workspace.receiving)
         Layout.fillWidth: true
         Layout.preferredWidth: 0
         Layout.minimumWidth: 0

@@ -9,6 +9,7 @@ Item {
   required property var done
   property string input: ""
   property bool json: true
+  property bool searching: false
   property int limit: 1048576
 
   function finish(ok, output) {
@@ -37,7 +38,11 @@ Item {
         request.input = ""
       }
     }
-    onExited: (code, status) => request.finish(code === 0 && status === 0 && result.text.length <= request.limit, result.text)
+    onExited: (code, status) => {
+      // The CLI returns [] and status 3 for a valid search with no matches.
+      const success = code === 0 || (request.searching && code === 3 && result.text.trim() === "[]")
+      request.finish(success && status === 0 && result.text.length <= request.limit, result.text)
+    }
   }
   Timer {
     id: timeout

@@ -1,4 +1,3 @@
-pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
@@ -35,10 +34,10 @@ Controls.Popup {
       id: e.id, name: e.label, note: desk.engineSummary(e),
       disabled: service.active && (e.available === "not-set-up" || (!!e.provider && e.key !== "set"))
     }))
-    if (kind === "mode") return (service.engine?.modes || []).map(m => ({id: m, name: tr.t(m)}))
+    if (kind === "mode" && service.engine) return service.engine.modes.map(m => ({id: m, name: tr.t(m)}))
     if (kind === "layout") return ["auto", "rows", "columns"].map(l => ({id: l, name: tr.t("layout." + l)}))
-    if (languages) {
-      const codes = (kind === "source" ? service.engine?.sources : service.engine?.targets) || []
+    if (languages && service.engine) {
+      const codes = (kind === "source" ? service.engine.sources : service.engine.targets) || []
       const q = search.text.toLocaleLowerCase().trim()
       return codes.map(c => ({id: c, name: desk.language(c), native: c === "auto" ? "" : Qt.locale(c).nativeLanguageName}))
         .filter(v => (v.name + " " + v.id + " " + v.native).toLocaleLowerCase().includes(q))

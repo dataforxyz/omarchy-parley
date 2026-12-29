@@ -36,8 +36,8 @@ Item {
       id: view
       Layout.fillWidth: true
       Layout.fillHeight: true
-      Layout.topMargin: Style.space(8)
-      Layout.bottomMargin: Style.space(8)
+      Layout.topMargin: Style.space(insights.height < Style.space(52) ? 2 : 8)
+      Layout.bottomMargin: Layout.topMargin
       activeFocusOnTab: true
       clip: true
       contentHeight: line.implicitHeight
@@ -48,7 +48,7 @@ Item {
       Label {
         id: line
         width: parent.width
-        text: insights.count ? insights.service.live.notes.get(insights.index)?.words || "" : insights.tr.t("waitingInsight")
+        text: insights.index < insights.count ? insights.service.live.notes.get(insights.index).words : insights.tr.t("waitingInsight")
         y: Math.max(0, (view.height - implicitHeight) / 2)
         font.pixelSize: Style.font.subtitle
         wrapMode: Text.Wrap

@@ -7,8 +7,8 @@ Tool {
   required property string kind
   property bool compact: false
   readonly property var config: desk.service.settings
-  readonly property string value: config[kind] ?? ""
-  label: kind === "engine" ? (desk.service.engine?.label || value)
+  readonly property string value: config[kind] || ""
+  label: kind === "engine" ? (desk.service.engine ? desk.service.engine.label : value)
        : kind === "mode" ? desk.tr.t(value)
        : kind === "layout" ? desk.tr.t("layout." + value)
        : compact && value !== "auto" ? value.toUpperCase() : desk.language(value)

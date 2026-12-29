@@ -1,4 +1,3 @@
-pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -19,7 +18,8 @@ Item {
 
   readonly property var tr: service.strings
   readonly property int size: service.settings.textSize
-  readonly property real margin: width < Style.space(320) ? Style.space(10) : Style.space(20)
+  readonly property bool shortPane: height < Style.space(110)
+  readonly property real margin: shortPane || width < Style.space(320) ? Style.space(10) : Style.space(20)
   readonly property bool narrow: width < Style.space(290)
   readonly property color accent: Commons.Color.accent
   readonly property color ink: Commons.Color.foreground
@@ -80,6 +80,7 @@ Item {
       anchorRow = headRow = i
       anchorPos = edit.selectionStart
       headPos = edit.selectionEnd
+      following = false
       return
     }
     if (begin) {
@@ -128,7 +129,7 @@ Item {
     anchors.right: parent.right
     anchors.leftMargin: pane.margin
     anchors.rightMargin: Style.space(8)
-    height: Math.min(Style.space(pane.height < 110 ? 26 : pane.height < 175 ? 30 : 44), pane.height)
+    height: Math.min(Style.space(pane.shortPane ? 26 : pane.height < 175 ? 30 : 44), pane.height)
     spacing: Style.spacing.sm
 
     Label {
@@ -198,9 +199,9 @@ Item {
       required property bool partial
       property alias editor: body
       width: list.width
-      height: body.y + body.implicitHeight + (pane.height < 110 ? Style.space(4) : Math.round(pane.size * 0.85))
+      height: body.y + body.implicitHeight + (pane.shortPane ? Style.space(4) : Math.round(pane.size * 0.85))
       readonly property bool inlineSpeaker: width >= Style.space(290)
-      readonly property int gutter: pane.speakers && inlineSpeaker ? Style.space(56) : 0
+      readonly property int gutter: pane.speakers && inlineSpeaker ? Style.space(pane.shortPane ? 42 : 56) : 0
 
       Label {
         visible: pane.speakers
@@ -246,7 +247,7 @@ Item {
         Component.onCompleted: paintSelection()
 
         Rectangle {
-          visible: paragraph.partial && pane.following
+          visible: paragraph.partial && pane.following && pane.service.active
           x: body.positionToRectangle(body.length).x
           y: body.positionToRectangle(body.length).y + 2
           height: pane.size

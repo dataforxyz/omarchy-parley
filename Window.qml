@@ -1,4 +1,3 @@
-pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -17,11 +16,13 @@ Item {
     try { payload = JSON.parse(payloadJson || "{}") } catch (err) { payload = {} }
     opened = true
     window.visible = true
-    if (payload?.action === "start") startRequested = true
+    if (payload && payload.action === "start") startRequested = true
     if (service) activate()
   }
 
   function activate() {
+    // Keep an idle bar completely passive, including at shell startup.
+    if (!service.loaded) service.load()
     if (startRequested) {
       startRequested = false
       service.begin()
@@ -31,7 +32,7 @@ Item {
     const surface = ToplevelManager.toplevels.values.find(item =>
       item.title === window.title && item.appId === Quickshell.appId)
     if (surface) surface.activate()
-    else Qt.callLater(() => body.Window.window?.requestActivate())
+    else Qt.callLater(() => { if (body.Window.window) body.Window.window.requestActivate() })
   }
 
   onServiceChanged: if (opened && service) activate()
@@ -39,7 +40,7 @@ Item {
   function close() {
     startRequested = false
     opened = false
-    service?.stop()
+    if (service) service.stop()
     window.visible = false
   }
 
@@ -58,11 +59,17 @@ Item {
     color: Commons.Color.background
     onVisibleChanged: if (!visible && panel.opened) panel.dismiss()
 
+    Label {
+      anchors.centerIn: parent
+      visible: !body.active
+      text: panel.service ? panel.service.strings.t("loading") : "Parley"
+    }
+
     Loader {
       id: body
       anchors.fill: parent
       focus: true
-      active: panel.opened && !!panel.service?.loaded
+      active: panel.opened && !!panel.service && panel.service.loaded
       sourceComponent: Workspace {
         service: panel.service
         onDismiss: panel.dismiss()

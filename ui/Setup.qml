@@ -10,14 +10,15 @@ Flickable {
   readonly property var service: desk.service
   readonly property var tr: service.strings
   readonly property var engine: service.engine
-  readonly property bool local: engine?.id === "local"
+  readonly property bool local: !!engine && engine.id === "local"
+  readonly property bool shortForm: height < Style.space(370)
   readonly property bool missing: local && engine.available === "not-set-up"
   readonly property bool requireKey: service.needsKey || ["bad-key", "no-key"].includes(service.problem)
   property bool replaceKey: false
   property bool confirmRemove: false
-  readonly property bool keyVisible: !!engine?.provider && (requireKey || replaceKey)
+  readonly property bool keyVisible: !!engine && !!engine.provider && (requireKey || replaceKey)
 
-  contentHeight: column.implicitHeight + Style.space(32)
+  contentHeight: column.implicitHeight + Style.space(shortForm ? 12 : 32)
   clip: true
   boundsBehavior: Flickable.StopAtBounds
   Ui.WheelScroll { flickable: setup }
@@ -51,7 +52,7 @@ Flickable {
   Connections {
     target: setup.Window.window
     function onActiveFocusItemChanged() {
-      const item = setup.Window.window?.activeFocusItem
+      const item = setup.Window.window && setup.Window.window.activeFocusItem
       if (!setup.visible || !item || !setup.contentItem.children.length) return
       let ancestor = item
       while (ancestor && ancestor !== column) ancestor = ancestor.parent
@@ -66,18 +67,18 @@ Flickable {
     id: column
     width: Math.min(setup.width - Style.space(40), Style.space(460))
     x: Math.round((setup.width - width) / 2)
-    y: Math.max(Style.space(16), Math.round((setup.height - implicitHeight) / 2))
-    spacing: Style.space(12)
+    y: Math.max(Style.space(setup.shortForm ? 6 : 16), Math.round((setup.height - implicitHeight) / 2))
+    spacing: Style.space(setup.shortForm ? 5 : 12)
     RowLayout {
       Label {
         text: "󰨖"
-        font.pixelSize: Style.font.displayLarge
+        font.pixelSize: setup.shortForm ? Style.font.heading : Style.font.displayLarge
         color: Commons.Color.accent
       }
       Label {
         text: "Parley"
         font.bold: true
-        font.pixelSize: Style.font.display
+        font.pixelSize: setup.shortForm ? Style.font.heading : Style.font.display
         Layout.fillWidth: true
       }
       Tool {
@@ -88,12 +89,13 @@ Flickable {
     }
     Label {
       Layout.fillWidth: true
+      visible: !setup.shortForm
       text: setup.tr.t("intro")
       wrapMode: Text.Wrap
       font.pixelSize: Style.font.subtitle
     }
     RowLayout {
-      Layout.topMargin: Style.spacing.lg
+      Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
       enabled: !setup.service.installing && !setup.service.savingKey
       Chooser {
         desk: setup.desk
@@ -117,7 +119,7 @@ Flickable {
       opacity: 0.88
     }
     RowLayout {
-      visible: !!setup.engine?.provider && !setup.keyVisible
+      visible: !!setup.engine && !!setup.engine.provider && !setup.keyVisible
       Label {
         Layout.fillWidth: true
         text: setup.tr.t("keyStored")
@@ -130,13 +132,14 @@ Flickable {
       enabled: !setup.service.savingKey
       Layout.fillWidth: true
       echoMode: TextInput.Password
+      maximumLength: 16384
       inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
       hint: setup.tr.t("keyHint").arg(setup.desk.provider(setup.engine))
       onAccepted: setup.submit()
     }
     Label {
       visible: setup.keyVisible
-      text: setup.tr.t(setup.engine?.key === "unavailable" ? "error.keyring" : "keyring")
+      text: setup.tr.t(setup.engine && setup.engine.key === "unavailable" ? "error.keyring" : "keyring")
       Layout.fillWidth: true
       wrapMode: Text.Wrap
       opacity: 0.76
@@ -195,8 +198,8 @@ Flickable {
       foreground: Commons.Color.accent
       active: true
       Layout.fillWidth: true
-      Layout.topMargin: Style.spacing.lg
-      Layout.preferredHeight: Style.space(36)
+      Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
+      Layout.preferredHeight: Style.space(setup.shortForm ? 30 : 36)
       enabled: !!setup.engine && setup.service.ready && !setup.missing && !setup.service.installing && !setup.service.savingKey &&
                (!setup.keyVisible || secret.text.trim().length > 0)
       onClicked: setup.submit()

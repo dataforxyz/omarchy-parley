@@ -16,6 +16,7 @@ Item {
   property var engines: []
   readonly property var engine: engines.find(item => item.id === settings.engine) || null
   property bool loaded: false
+  property bool loading: false
   property bool ready: false
   property bool starting: false
   property bool active: false
@@ -32,7 +33,7 @@ Item {
   property bool writing: false
   property bool savingKey: false
   readonly property bool busy: starting || active
-  readonly property bool needsKey: !!engine?.provider && engine.key !== "set"
+  readonly property bool needsKey: !!engine && !!engine.provider && engine.key !== "set"
   readonly property bool needsSetup: !settings.setupDone || !engine || needsKey || engine.available === "not-set-up"
   signal setupRequested()
 
@@ -45,16 +46,19 @@ Item {
     if (json) argv.splice(argv.includes("--") ? argv.indexOf("--") : argv.length, 0, "--json")
     command.createObject(service, {
       argv: [executable].concat(argv),
-      done: callback, input, json, limit
+      done: callback, input, json, limit, searching: args[0] === "sessions" && args[1] === "search"
     })
   }
 
   function load() {
+    if (loading) return
+    loading = true
     problem = ""
     run(["settings", "get"], (ok, values) => {
       ready = ok && !!values && typeof values === "object" && !Array.isArray(values)
       if (ready) settings = Data.settings(values)
       refreshEngines(() => {
+        loading = false
         loaded = true
         if (!ready || !engines.length) problem = "load"
         if (starting) begin()
@@ -70,10 +74,9 @@ Item {
     })
   }
 
-  Component.onCompleted: load()
-
   function report(message) {
     notice = message
+    dismiss.interval = message === "copied" ? 1600 : 4200
     dismiss.restart()
   }
 
@@ -103,7 +106,7 @@ Item {
             target: next.targets.includes(settings.target) ? settings.target : (next.targets[0] || settings.target)})
   }
 
-  function change(values) {
+  function change(values, configure = true) {
     const next = Data.settings(Object.assign({}, settings, values))
     const patch = {}
     for (let name of Object.keys(next)) {
@@ -112,7 +115,7 @@ Item {
       if (["engine", "mode", "source", "target", "mic", "insights"].includes(name)) patch[name] = next[name]
     }
     settings = next
-    if (active && !stopping && Object.keys(patch).length) {
+    if (configure && active && !stopping && Object.keys(patch).length) {
       engineProcess.write(JSON.stringify(Object.assign({cmd: "configure"}, patch)) + "\n")
     }
     saveTimer.restart()
@@ -147,10 +150,10 @@ Item {
   }
 
   function saveKey(secret, callback) {
-    if (!engine?.provider || savingKey || !secret || /[\r\n]/.test(secret)) return
+    if (!engine || !engine.provider || savingKey || !secret || /[\r\n]/.test(secret)) return
     savingKey = true
     run(["key", "set", engine.provider], (ok, result) => {
-      if (!ok || result?.key !== "set") {
+      if (!ok || !result || result.key !== "set") {
         savingKey = false
         problem = "keyring"
         return
@@ -259,6 +262,15 @@ Item {
       live.accept(e)
       break
     case "config":
+      // A refused change returns the configuration still in use. Restore
+      // the controls and the saved defaults without echoing a new command.
+      if (e.id !== sessionId || !engines.some(info => info.id === e.engine) ||
+          !["transcribe", "translate"].includes(e.mode) || !Data.code(e.source) ||
+          !Data.code(e.target) || typeof e.mic !== "boolean") return
+      live.accept(e)
+      if (["engine", "mode", "source", "target", "mic"].some(k => e[k] !== settings[k]))
+        change({engine: e.engine, mode: e.mode, source: e.source, target: e.target, mic: e.mic}, false)
+      break
     case "partial":
     case "segment":
       live.accept(e)
@@ -363,8 +375,21 @@ Item {
   function removeSession(id, query) {
     if (!Data.validId(id) || (active && sessionId === id)) return
     run(["sessions", "delete", id], ok => {
-      if (ok) search(query)
-      else problem = "history"
+      if (!ok) {
+        problem = "history"
+        return
+      }
+      if (id === archivedId) {
+        archivedId = ""
+        archive.reset()
+      }
+      if (!active && id === sessionId) {
+        sessionId = ""
+        elapsed = 0
+        cost = null
+        live.reset()
+      }
+      search(query)
     }, "", false)
   }
 
@@ -376,7 +401,7 @@ Item {
 
   function checkLocal() {
     run(["setup", "local", "--status"], (ok, value) => {
-      if (ok && Number.isFinite(value?.bytes) && value.bytes > 0) bytes = value.bytes
+      if (ok && value && Number.isFinite(value.bytes) && value.bytes > 0) bytes = value.bytes
       else problem = "local"
     })
   }
@@ -402,9 +427,9 @@ Item {
         if (line.length > 16384) return
         let e
         try { e = JSON.parse(line) } catch (err) { return }
-        if (e?.type === "progress" && Number.isFinite(e.downloaded) && e.downloaded >= 0)
+        if (e && e.type === "progress" && Number.isFinite(e.downloaded) && e.downloaded >= 0)
           service.downloaded = e.downloaded
-        if (e?.type === "done") service.completed = true
+        if (e && e.type === "done") service.completed = true
       }
     }
     onExited: (code, status) => {
