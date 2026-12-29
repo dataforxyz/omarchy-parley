@@ -1,14 +1,17 @@
 """Drive capture one numbered block at a time. No wall-clock waits or devices."""
 import asyncio
+import json
 import struct
+import subprocess
+import time
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from parley import audio, core, engines, keys, sessions, settings
-from parley.engines.base import EngineError, EngineInfo
-from support import PrivateHome
+from parley.engines.base import Chunk, EngineError, EngineInfo
+from support import CLI, PrivateHome
 
 
 class Fake:
@@ -24,7 +27,7 @@ class Fake:
         return None
 
     async def run(self, cfg, stream, out):
-        call = SimpleNamespace(out=out, cfg=cfg, blocks=[], drained=False, done=False,
+        call = SimpleNamespace(out=out, cfg=cfg, blocks=[], times=[], drained=False, done=False,
                                release=asyncio.Event(), fail=False)
         self.calls.append(call)
         try:
@@ -34,6 +37,7 @@ class Fake:
             async for block in stream:
                 assert len(block) == self.info.rate // 5
                 # The middle, because resampling smooths the edges between blocks.
+                call.times.append(getattr(block, "t", None))
                 call.blocks.append(struct.unpack_from("<h", block, len(block) // 2)[0])
                 if call.fail:
                     raise EngineError("network")
@@ -65,7 +69,7 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
                 await self.unlock.wait()
             return "set", provider + "-secret"
 
-        async def capture(track, rate, device, receive):
+        async def capture(track, rate, device, receive, switched):
             assert track not in self.sources
             self.sources[track] = (rate, receive)
             try:
@@ -111,6 +115,34 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
 
 
 class Switches(Scripted):
+    async def test_engine_switch_discards_private_retry_queue(self):
+        # The private engine is offline and has never read the buffered words.
+        self.next.info = replace(self.next.info, leaves_computer=False)
+        self.next.offline = True
+        self.unlock.set()
+        self.change(engine="next")
+        await self.until(lambda: self.session.state == "reconnecting")
+        self.send(777)
+        self.change(engine="openai-live")
+        await self.until(lambda: self.session.engine is self.first)
+        self.send(222)
+        await self.until(lambda: len(self.first.calls) == 2 and self.first.calls[1].blocks)
+        self.assertEqual(self.first.calls[1].blocks, [222])
+        self.assertTrue(any(e.get("code") == "missed" for e in self.log))
+
+    async def test_engine_switch_clears_lead_in_even_when_paused(self):
+        with patch.object(audio, "_MUTE", 0), patch.object(audio, "_PAUSE", 2):
+            self.send(20)
+            self.send(20)
+            self.assertEqual(self.session.state, "paused")
+            self.unlock.set()
+            self.change(engine="next")
+            await self.until(lambda: self.session.engine is self.next)
+            self.send(333)
+            await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
+            self.assertEqual(self.next.calls[0].blocks, [333])
+            self.assertFalse(any(e.get("code") == "missed" for e in self.log))
+
     async def test_mic_off_during_lookup(self):
         self.change(mic=True)
         await self.until(lambda: len(self.first.calls) == 2)
@@ -177,6 +209,45 @@ class Switches(Scripted):
         self.assertEqual([e["text"] for e in self.log if e["type"] == "segment"],
                          ["Later.", "Earlier."])
 
+    async def test_spoken_order_during_real_overlap(self):
+        old = self.first.calls[0]
+        self.send(101)
+        await self.until(lambda: len(old.blocks) == 2)
+        self.change(target="fr")
+        await self.until(lambda: old.drained and len(self.first.calls) == 2)
+        new = self.first.calls[1]
+        self.send(102)
+        await self.until(lambda: new.blocks)
+        self.assertFalse(old.done)
+        new.out.turn("source", "a", "Yes")
+        new.out.turn("source", "a", "Yes, Friday.", final=True)
+        old.out.text("source", "Can you")
+        old.out.text("source", " deliver?")
+        for run in (old, new):
+            run.release.set()
+        self.session.stop()
+        await self.task
+        events = [e for e in self.log if e["type"] in ("partial", "segment")]
+        self.assertEqual([e["text"] for e in events if e["type"] == "segment"],
+                         ["Yes, Friday.", "Can you deliver?"])
+        for e, call in zip(events, (new, new, old, old), strict=True):
+            self.assertIn("start", e)
+            self.assertGreaterEqual(e["start"], call.times[0])
+            self.assertLessEqual(e.get("end", e["start"]), call.times[-1] + .1)
+        self.assertLess(events[-1]["start"], events[0]["start"])
+        transcript = (self.session.journal.path / "transcript.txt").read_text()
+        self.assertLess(transcript.index("Can you deliver?"), transcript.index("Yes, Friday."))
+        data = json.loads(subprocess.check_output([CLI, "tail", "--json"], timeout=30))
+        self.assertEqual([e["text"] for e in data["segments"]],
+                         ["Can you deliver?", "Yes, Friday."])
+
+    async def test_resampled_chunks_keep_capture_times(self):
+        rate, receive = self.sources["them"]
+        start = time.time() + 1
+        receive(Chunk(bytes(rate // 5), start))
+        await self.until(lambda: len(self.first.calls[0].times) == 2)
+        self.assertEqual(self.first.calls[0].times[-1], start)
+
     async def test_turn_revisions_deletion_and_flush(self):
         out = self.first.calls[0].out
         out.turn("source", "a", "can")
@@ -212,6 +283,11 @@ class Switches(Scripted):
         self.assertFalse(self.log[-1]["complete"])
         self.assertEqual(sum(e.get("code") == "missed" for e in self.log), 1)
         self.assertEqual(self.first.closed, [True])
+
+    async def test_device_loss_is_not_silent(self):
+        self.sources["them"][1](None)
+        self.assertFalse(self.session.complete)
+        self.assertTrue(any(e.get("code") == "missed" for e in self.log))
 
     async def test_unplanned_disconnect(self):
         old = self.first.calls[0]
@@ -251,6 +327,44 @@ class Switches(Scripted):
         self.assertAlmostEqual(self.session.usage()["seconds"], 1.35)
         self.assertAlmostEqual(self.session.usage()["cost"], .026)
         self.assertIn("duration", self.session.usage())
+
+    async def test_ignored_source_hint_is_not_a_language_label(self):
+        self.next.info = replace(self.next.info, source_modes=("transcribe",))
+        self.unlock.set()
+        self.change(engine="next", source="es")
+        await self.until(lambda: self.session.engine is self.next)
+        self.send(501)
+        await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
+        out = self.next.calls[0].out
+        out.text("source", "Hello")
+        out.text("source", ".")
+        out.turn("source", "a", "Hi", final=True)
+        out.phrase(0, 1, "Goodbye")
+        out.turn("source", "b", "Yes", final=True, lang="en")
+        self.assertEqual([e.get("lang") for e in self.log if e["type"] == "segment"],
+                         ["auto", "auto", "auto", "en"])
+        self.assertEqual(next(e for e in self.log if e["type"] == "partial")["lang"], "auto")
+        self.assertEqual(self.session.current["source"], "es")
+
+    async def test_reported_audio_counts_uploads_only_even_during_drain(self):
+        self.next.info = replace(self.next.info, reports_sent=True)
+        self.unlock.set()
+        self.first.calls[0].release.set()
+        self.change(engine="next")
+        await self.until(lambda: self.session.engine is self.next)
+        for sample in range(200, 210):
+            self.send(sample)
+        await self.until(lambda: self.next.calls and len(self.next.calls[0].blocks) == 10)
+        self.assertAlmostEqual(self.session.usage()["seconds"], .1)
+        live = self.next.calls[0]
+        live.out.sent(.4)
+        self.session.stop()
+        await self.until(lambda: live.drained)
+        live.out.sent(.15)
+        live.release.set()
+        await self.task
+        self.assertAlmostEqual(self.log[-1]["seconds"], .65)
+        self.assertAlmostEqual(self.log[-1]["cost"], .0065)
 
     async def test_source_ignored(self):
         self.first.info = replace(self.first.info, source_modes=("transcribe",))

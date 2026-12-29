@@ -86,7 +86,7 @@ class Recording:
         self.gap = False
 
     def write(self, pcm):
-        when = time.time() - len(pcm) / (2 * RECORD_RATE)
+        when = pcm.t if hasattr(pcm, "t") else time.time() - len(pcm) / (2 * RECORD_RATE)
         if self.start is None:
             self.start = when
         # Count samples, not event-loop jitter. Re-anchor after device loss or
@@ -110,10 +110,10 @@ class Recording:
     def publish(self, directory):
         # Copy only allocated extents. Unlike a named temp file, the staging
         # recording cannot survive SIGKILL if nobody ever says a word.
+        src = self.file.fileno()
         flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         dest = os.open(self.name, flags, 0o600, dir_fd=directory)
         try:
-            src = self.file.fileno()
             size = _HEADER.size + self.size
             os.ftruncate(dest, size)
             pos = 0
@@ -154,6 +154,7 @@ class Journal:
         self.path = paths.session_dir(self.id)
         self.saved = False
         self.has_words = False
+        self.rows = 0
         self.pending = deque()
         self.directory = self.log = self.transcript = None
 
@@ -178,13 +179,19 @@ class Journal:
         if not self.saved:
             self.pending.append(event)
             return
+        if kind == "session.ended":
+            try:
+                self._reorder()
+            except OSError:
+                event["saved"] = False
+                self.log.write(json.dumps(event) + "\n")
+                raise
         self.log.write(json.dumps(event, ensure_ascii=False) + "\n")
         if kind == "segment":
             self.has_words = True
         if kind in ("segment", "insight"):
             self.transcript.write(readable(event) + "\n")
-        elif kind == "session.ended":
-            self._reorder()
+            self.rows += 1
 
     def discard_empty(self):
         # The only provisional turn may have been retracted by its provider.
@@ -198,16 +205,21 @@ class Journal:
         # Publish a complete transcript in a single rename. A crash leaves the
         # original append-only file readable until its replacement is ready.
         temp = uuid.uuid4().hex
-        with _append(self.directory, temp) as output:
-            try:
-                for item in ordered(events(self.id)):
+        output = _append(self.directory, temp)
+        try:
+            with output:
+                rows = ordered(events(self.id, strict=True))
+                if len(rows) != self.rows:
+                    raise OSError("incomplete journal")
+                for item in rows:
                     output.write(readable(item) + "\n")
                 output.flush()
-                os.replace(temp, paths.TRANSCRIPT,
-                           src_dir_fd=self.directory, dst_dir_fd=self.directory)
-            except Exception:
-                os.unlink(temp, dir_fd=self.directory)
-                raise
+                os.fsync(output.fileno())
+            os.replace(temp, paths.TRANSCRIPT,
+                       src_dir_fd=self.directory, dst_dir_fd=self.directory)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            os.unlink(temp, dir_fd=self.directory)
+            raise OSError("cannot put transcript in order") from exc
 
     def close(self):
         for file in (self.log, self.transcript):
@@ -233,22 +245,27 @@ def _directory(session_id):
         yield parent, folder
 
 
-def events(session_id):
+def events(session_id, *, strict=False):
     try:
         with _directory(session_id) as (_, folder):
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             with os.fdopen(os.open(paths.EVENTS, flags, dir_fd=folder), "rb") as journal:
                 if not stat.S_ISREG(os.fstat(journal.fileno()).st_mode):
-                    return
+                    raise OSError("invalid journal")
                 for line in journal:
                     try:
                         event = json.loads(line)
                     except (ValueError, RecursionError):
+                        if strict:
+                            raise OSError("unreadable journal row") from None
                         continue  # possible crash during the last write
+                    if strict and (not line.endswith(b"\n") or not isinstance(event, dict)):
+                        raise OSError("incomplete journal row")
                     if isinstance(event, dict) and str(event.get("type")) in _DURABLE:
                         yield event
     except OSError:
-        return
+        if strict:
+            raise
 
 
 def delete(session_id):

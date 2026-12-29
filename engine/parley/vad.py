@@ -30,12 +30,22 @@ async def phrases(audio: AsyncIterator[bytes], rate: int, max_seconds=7.0,
     threshold = 90
     buf = bytearray()
     voiced = quiet = 0
-    end = 0
+    end = None
     async for chunk in audio:
-        end = max(end, time.time() - len(chunk) / (2 * rate))
+        # Engines can read a backlog in a burst, or wait for a slow request.
+        # Untimed inputs (e.g. a WAV) have a continuous sample clock.
+        start = getattr(chunk, "t", end)
+        if start is None:
+            start = time.time() - len(chunk) / (2 * rate)
+        if end is not None and abs(start - end) > .001:
+            if voiced >= 3:
+                yield Phrase(bytes(buf), end - len(buf) / (2 * rate), end)
+            buf.clear()
+            lead.clear()
+            voiced = quiet = 0
         for offset in range(0, len(chunk), frame):
             block = chunk[offset:offset + frame]
-            end += len(block) / (2 * rate)
+            end = start + (offset + len(block)) / (2 * rate)
             level = rms(block)
             levels.append(level)
             # The quietest tenth of the last 3 s estimates the room noise.

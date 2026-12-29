@@ -17,14 +17,14 @@ from private_audio import PrivateAudio, terminate
 from test_cli import SCRIPTED
 
 
-def recorders(pid):
+def recorders(pid, prefix=(b"parec",)):
     """Only inspect direct children of the engine this test started."""
     info = Path(f"/proc/{pid}/task/{pid}/children")
     result = []
     for child in info.read_text().split():
         with contextlib.suppress(FileNotFoundError):
             cmd = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
-            if cmd[0] == b"parec":
+            if tuple(cmd[:len(prefix)]) == prefix:
                 result.append(int(child))
     return result
 
@@ -140,6 +140,25 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         self.finish()
         self.assertAlmostEqual(time.monotonic() - started, 8, delta=2)
 
+    def test_speech_immediately_after_device_change(self):
+        self.pactl("load-module", "module-null-sink", "sink_name=b")
+        self.wait_for(lambda: "b.monitor" in self.pactl("list", "short", "sources"))
+        self.pactl("set-default-sink", "a")
+        settings.update({"saveAudio": True})
+        self.start()
+        self.pactl("set-default-sink", "b")
+        tone = (b"\0\x20" * 8 + b"\0\xe0" * 8) * 600
+        subprocess.run(["paplay", "--device=b", "--raw", "--format=s16le",
+                        "--channels=1", "--rate=16000"], input=tone, check=True, timeout=30)
+        self.wait_for(lambda: set(recorders(self.proc.pid)) - set(self.pids))
+        self.send(cmd="stop")
+        events = self.finish()
+        self.assertFalse(events[-1]["complete"])
+        self.assertTrue(any(e.get("code") == "missed" for e in events))
+        with wave.open(str(Path(self.started["path"]) / "audio-them.wav")) as wav:
+            samples = memoryview(wav.readframes(wav.getnframes())).cast("h")
+            self.assertGreater(max(samples), 500)
+
     def test_no_device_and_storage_failure_keep_session_controllable(self):
         self.launch("empty", "--device=missing-source")
         self.until(type="error", code="no-audio-device", fatal=False)
@@ -150,8 +169,9 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         paths.data_dir().parent.mkdir(parents=True, exist_ok=True)
         paths.data_dir().write_text("not a directory")
         self.launch("normal")
-        self.until(type="error", code="internal", fatal=False)
+        self.until(type="error", code="transcript-not-saved", fatal=False)
         self.until(type="partial")
+        self.assertFalse(sessions.request({"cmd": "status"})["saving"])
         self.send(cmd="stop")
         self.finish(saved=False)
 
@@ -210,6 +230,7 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         self.start(mic=True)
         pids = self.wait_for(lambda: recorders(self.proc.pid)
                              if len(recorders(self.proc.pid)) == 2 else None)
+        pids += recorders(self.proc.pid, (b"pactl", b"subscribe"))
         self.proc.kill()
         self.proc.wait(30)
         for pid in pids:

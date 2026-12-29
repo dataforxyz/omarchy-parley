@@ -18,6 +18,7 @@ from .segments import Segments
 _DRAIN = 8
 _FATAL = {"bad-key", "no-credit", "unsupported-language", "no-key", "not-set-up"}
 _CODES = _FATAL | {"internal", "rate-limited", "network", "no-audio-device",
+                   "audio-not-saved", "transcript-not-saved",
                    "engine-refused", "overloaded", "missed", "already-running"}
 
 
@@ -33,7 +34,8 @@ class Connection:
         session = track.session
         cfg = session.current
         self.engine = session.engine
-        self.config = EngineConfig(cfg["mode"], cfg["source"], cfg["target"], track.name, session.key)
+        source = cfg["source"] if cfg["mode"] in self.engine.info.source_modes else "auto"
+        self.config = EngineConfig(cfg["mode"], source, cfg["target"], track.name, session.key)
         self.queue = track.feed.queue
         self.started = time.monotonic()
         self.read = False
@@ -55,7 +57,8 @@ class Connection:
         if price is not None:
             session.cost += seconds * price / 3600
 
-    def count(self):
+    def count(self, block):
+        self.output.heard(block.t, block.t + .1)
         self.read = True
         if not self.engine.info.reports_sent:
             self.sent(.1)
@@ -113,7 +116,9 @@ class Track:
         self.active = self.retry = None
         self.delay = .5
         self.feed = audio.Feed(self.set_state, noisy=name == "me", warning=session.warning)
-        self.capture = asyncio.create_task(audio.capture(name, audio.RATE, device, self.receive))
+        self.received = False
+        self.capture = asyncio.create_task(audio.capture(
+            name, audio.RATE, device, self.receive, self.interrupted))
         self.capture.add_done_callback(self.finished)
 
     def finished(self, task):
@@ -128,10 +133,20 @@ class Track:
         self.state, self.code = state, code
         self.session.refresh_state(code)
 
+    def interrupted(self):
+        if self.received and not self.stopped:
+            self.session.warning("missed", self.name)
+            self.session.record(self.name, None)
+            self.received = False
+
     def receive(self, block):
         if self.stopped:
             return
-        self.session.record(self.name, block)
+        if block is None:
+            self.interrupted()
+        else:
+            self.received = True
+            self.session.record(self.name, block)
         previous = self.feed.queue
         self.feed.receive(block)
         if self.feed.queue is None:
@@ -139,10 +154,12 @@ class Track:
         elif self.active is None and self.retry is None:
             self.replace()
 
-    def replace(self, handover=False):
+    def replace(self, handover=False, *, new_engine=False):
         if self.retry:
             self.retry.cancel()
             self.retry = None
+        if new_engine:
+            self.feed.change_engine(self.active)
         if self.feed.queue is None:
             return
         old = self.active
@@ -199,6 +216,8 @@ class Session:
         self.output = output
         self.journal = sessions.Journal()
         self.storage_error = False
+        self.audio_error = False
+        self.recording = False
         self.recordings = {} if config["saveAudio"] else None
         self.state = "starting"
         self.reason = None
@@ -230,6 +249,7 @@ class Session:
         if block is None:
             if track in self.recordings:
                 self.recordings[track].gap = True
+                self.recording_state()
             return
         try:
             if track not in self.recordings:
@@ -237,10 +257,17 @@ class Session:
                 self.recordings[track].resample = audio.Resampler()
             recording = self.recordings[track]
             recording.write(recording.resample(block))
+            self.recording_state()
             if not recording.published and self.journal.saved:
                 self.publish_audio()
         except OSError:
             self.end_audio(failed=True)
+
+    def recording_state(self):
+        on = any(not rec.gap for rec in (self.recordings or {}).values())
+        if self.recording != on:
+            self.recording = on
+            self.output(event("recording", on=on))
 
     def publish_audio(self):
         try:
@@ -248,18 +275,23 @@ class Session:
                 if not recording.published:
                     metadata = recording.publish(self.journal.directory)
                     self.emit("audio", track=track, **metadata)
+                    if self.storage_error:
+                        break  # a failed journal write closed both recordings
         except OSError:
             self.end_audio(failed=True)
 
     def end_audio(self, failed=False):
         recordings, self.recordings = self.recordings, None
+        self.recording_state()
         for recording in (recordings or {}).values():
             try:
                 recording.file.close()
             except OSError:
                 failed = True
         if failed:
-            self.error("internal", "Audio saving stopped. Check available disk space.")
+            self.audio_error = True
+            self.current["saveAudio"] = self.desired["saveAudio"] = False
+            self.error("audio-not-saved", "Audio saving stopped. Check available disk space.")
 
     def redact(self, value):
         for secret in self.secrets:
@@ -278,8 +310,10 @@ class Session:
                 self.journal.record(item)
             except OSError:
                 self.storage_error = True
+                if kind == "session.ended":
+                    item["saved"] = False
                 self.end_audio()
-                self.error("internal", "Cannot save the transcript")
+                self.error("transcript-not-saved", "Cannot save the transcript")
         if kind == "partial" and item["text"]:
             self.partials[item["seg"]] = item
         elif kind in ("partial", "segment"):
@@ -292,7 +326,7 @@ class Session:
 
     def announce(self, kind):
         fields = {k: self.current[k] for k in settings.LIVE if k != "insights"}
-        self.emit(kind, id=self.journal.id, **fields)
+        self.emit(kind, id=self.journal.id, saveAudio=self.recordings is not None, **fields)
 
     def error(self, code, detail="", fatal=False):
         code = code if code in _CODES else "internal"
@@ -325,6 +359,7 @@ class Session:
         kind = command.get("cmd")
         if kind == "status":
             return {"ok": True, "id": self.journal.id, "state": self.state,
+                    "saving": not self.storage_error,
                     "path": str(self.journal.path) if self.journal.saved else None,
                     "usage": self.usage(), "settings": self.current,
                     "partials": list(self.partials.values())}
@@ -462,7 +497,7 @@ class Session:
             if name not in self.tracks:
                 self.tracks[name] = Track(self, name, self.device if name == "them" else None)
             elif restart:
-                self.tracks[name].replace()
+                self.tracks[name].replace(new_engine=old is not engine)
         if old is not None and old is not engine:
             self.retire(old)
         if changed:
@@ -505,7 +540,8 @@ class Session:
             except OSError:
                 self.error("internal", "Cannot remove the empty session")
             self.emit("session.ended", reason=self.reason, complete=self.complete,
-                      saved=self.journal.saved and not self.storage_error, **self.usage())
+                      saved=self.journal.saved and not (self.storage_error or self.audio_error),
+                      **self.usage())
         return int(self.reason == "error")
 
 

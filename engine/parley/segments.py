@@ -39,6 +39,8 @@ class _Stream:
     text: str = ""
     seg: int = 0
     start: float = 0
+    end: float = 0
+    opened: float = 0
     last: float = 0
 
 
@@ -57,18 +59,26 @@ class Segments:
         self.seg_ids = seg_ids
         self.pair_ids = pair_ids
         self.streams = {"source": _Stream(config.source), "target": _Stream(config.target)}
+        self.first = self.cursor = self.end = None
+
+    def heard(self, start, end):
+        # Without word-level timestamps our best estimate is the most recent
+        # audio consumed by this connection, including while it drains.
+        if self.first is None:
+            self.first = start
+        self.cursor, self.end = start, end
 
     def _finish(self, side, stream):
         if stream.text.strip():
             self.emit("segment", seg=stream.seg, track=self.track, side=side,
-                      text=stream.text.strip(), start=stream.start, end=stream.last,
+                      text=stream.text.strip(), start=stream.start, end=stream.end,
                       lang=stream.lang)
         stream.text = ""
 
     def flush(self, *, due_only=False):
         now = time.time()
         for side, stream in self.streams.items():
-            if not due_only or now - stream.last >= 2 or now - stream.start >= 20:
+            if not due_only or now - stream.last >= 2 or now - stream.opened >= 20:
                 self._finish(side, stream)
 
         if not due_only:
@@ -82,15 +92,18 @@ class Segments:
         if key not in self.turns:
             if not text.strip():
                 return
-            self.turns[key] = _Stream(self.streams[side].lang, seg=next(self.seg_ids), start=now)
+            self.turns[key] = _Stream(self.streams[side].lang, seg=next(self.seg_ids),
+                                      start=now if self.cursor is None else self.cursor)
         stream = self.turns[key]
         stream.lang = lang or stream.lang
-        stream.text, stream.last = text.strip(), now
+        stream.text = text.strip()
+        stream.end = now if self.end is None else self.end
         if final and stream.text:
             self._finish(side, stream)
         else:
             # An empty revision withdraws an earlier partial without saving it.
-            self.emit("partial", seg=stream.seg, track=self.track, side=side, text=stream.text)
+            self.emit("partial", seg=stream.seg, track=self.track, side=side,
+                      start=stream.start, lang=stream.lang, text=stream.text)
         if final:
             del self.turns[key]
 
@@ -111,19 +124,24 @@ class Segments:
                 if not delta:
                     return
                 stream.seg = next(self.seg_ids)
-                stream.start = now
+                stream.opened = now
+                stream.start = now if self.cursor is None else self.cursor
             stream.text += delta
             stream.last = now
+            stream.end = now if self.end is None else self.end
             cut = _boundary(stream.text)
             if cut is None:
                 self.emit("partial", seg=stream.seg, track=self.track, side=side,
-                          text=stream.text.rstrip())
+                          start=stream.start, lang=stream.lang, text=stream.text.rstrip())
                 return
             stream.text, delta = stream.text[:cut], stream.text[cut:]
             self._finish(side, stream)
 
     def phrase(self, start: float, end: float, source: str | None = None,
                target: str | None = None, lang: str | None = None):
+        if self.first is not None:
+            start = min(self.end, max(self.first, start))
+            end = min(self.end, max(start, end))
         texts = {"source": (source or "").strip(), "target": (target or "").strip()}
         pair = {"pair": next(self.pair_ids)} if all(texts.values()) else {}
         for side, text in texts.items():
