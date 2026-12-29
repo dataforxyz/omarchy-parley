@@ -137,7 +137,7 @@ class Display:
         return self.probe("tools")
 
     def clipboard(self):
-        return self.run("wl-paste", "--no-newline")
+        return self.wait(lambda: self.run("wl-paste", "--no-newline", check=False))
 
     def click(self, name):
         # Bindings change before Qt lays out a newly visible row. Wait until

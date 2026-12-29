@@ -1,15 +1,13 @@
 """Terminal and shell entry points. All live actions use the same Session."""
 import argparse
 import asyncio
-import importlib
-import importlib.util
 import json
 import subprocess
 import sys
 import termios
 from dataclasses import asdict
 
-from . import core, engines, keys, paths, sessions, settings
+from . import agent, core, engines, keys, localsetup, paths, sessions, settings, speakers
 
 
 class Parser(argparse.ArgumentParser):
@@ -170,9 +168,13 @@ def _sessions(args):
                 return 3
         return 0
     if args.action == "show":
-        result = list(sessions.events(args.id))
+        try:
+            result = list(sessions.events(args.id, max_bytes=args.max_bytes))
+        except OverflowError:
+            print("Session exceeds the requested byte limit", file=sys.stderr)
+            return 4
         if args.json:
-            print(json.dumps(result))
+            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         else:
             for item in sessions.ordered(result):
                 print(sessions.readable(item))
@@ -193,41 +195,52 @@ def _sessions(args):
 
 
 def main():
-    parser = Parser(prog="parley")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser = Parser(
+        prog="parley",
+        description="Live captions and translation for computer audio.",
+        epilog=("Run 'parley <command> --help' for details. API keys are read from hidden "
+                "terminal input or stdin and stored in the system keyring."),
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    def add(name, func, group=commands):
-        cmd = group.add_parser(name)
+    def add(name, func, summary, group=commands):
+        cmd = group.add_parser(name, help=summary, description=summary)
         cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         cmd.set_defaults(func=func)
         return cmd
 
     parser.set_defaults(json=False)
-    add("engine", _run)
-    listen = add("listen", _run)
-    for flag in ("engine", "mode", "source", "target", "device"):
-        listen.add_argument("--" + flag)
-    listen.add_argument("--mic", action=argparse.BooleanOptionalAction)
-    for name in ("start", "open"):
-        add(name, _summon)
-    for name in ("status", "stop"):
-        add(name, _control)
-    add("mic", _control).add_argument("state", nargs="?", choices=("on", "off"))
-    add("engines", _engines)
-    cfg = add("settings", _settings).add_subparsers(dest="action")
-    add("get", _settings, cfg).add_argument("name", nargs="?")
-    add("set", _settings, cfg).add_argument("changes", nargs="+")
-    key = add("key", _key).add_subparsers(dest="action", required=True)
-    for name in ("status", "set", "clear"):
-        add(name, _key, key).add_argument("provider")
-    saved = add("sessions", _sessions).add_subparsers(dest="action")
-    add("list", _sessions, saved)
-    add("search", _sessions, saved).add_argument("text")
-    add("show", _sessions, saved).add_argument("id")
-    add("delete", _sessions, saved).add_argument("ids", nargs="+")
-    for module in ("parley.agent", "parley.localsetup", "parley.speakers"):
-        if importlib.util.find_spec(module):
-            importlib.import_module(module).add_commands(commands)
+    add("open", _summon, "open or focus the Parley window")
+    add("start", _summon, "open Parley and start captions")
+    add("stop", _control, "stop listening")
+    add("status", _control, "show the current session and engine")
+    add("mic", _control, "toggle the microphone for this call, or set it on or off").add_argument(
+        "state", nargs="?", choices=("on", "off"))
+    add("engines", _engines, "list engines and key status")
+    listen = add("listen", _run, "caption computer audio in the terminal with optional overrides")
+    listen.add_argument("--engine", help="engine ID from 'parley engines'")
+    listen.add_argument("--mode", choices=("transcribe", "translate"))
+    listen.add_argument("--source", help="spoken language code or auto")
+    listen.add_argument("--target", help="translation language code")
+    listen.add_argument("--device", help="PulseAudio source instead of the default output monitor")
+    listen.add_argument("--mic", action=argparse.BooleanOptionalAction, help="include your microphone")
+    add("engine", _run, "run the window’s JSON event stream with saved settings")
+    cfg = add("settings", _settings, "read or change saved settings").add_subparsers(dest="action")
+    add("get", _settings, "show settings", cfg).add_argument("name", nargs="?")
+    add("set", _settings, "save settings", cfg).add_argument("changes", nargs="+", metavar="NAME=VALUE")
+    key = add("key", _key, "manage provider keys in the system keyring").add_subparsers(dest="action", required=True)
+    for action, summary in [("status", "check whether a key is set"), ("clear", "remove a key"),
+                            ("set", "read a key from hidden terminal input or one line of stdin")]:
+        add(action, _key, summary, key).add_argument("provider", help="openai or google")
+    saved = add("sessions", _sessions, "find and manage saved transcripts").add_subparsers(dest="action")
+    add("list", _sessions, "list saved sessions", saved)
+    add("search", _sessions, "search transcripts, using - to read privately from stdin", saved).add_argument("text")
+    show = add("show", _sessions, "print a transcript", saved)
+    show.add_argument("id")
+    show.add_argument("--max-bytes", type=int, help="refuse larger session files before reading them")
+    add("delete", _sessions, "delete sessions and their recordings permanently", saved).add_argument("ids", nargs="+")
+    for module in (agent, localsetup, speakers):
+        module.add_commands(commands)
 
     args = parser.parse_args()
     try:

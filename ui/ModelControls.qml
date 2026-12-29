@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import qs.Commons
 import qs.Commons as Commons
 
 RowLayout {

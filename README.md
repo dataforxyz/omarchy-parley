@@ -1,135 +1,80 @@
 # Parley
 
-Live captions and translation for anything your computer plays, in a native [Omarchy](https://omarchy.org) window. Bring your own AI agent to the conversation.
+Read live captions and translations side by side in [Omarchy](https://omarchy.org). Parley listens to whatever your computer plays, so you can use it with a video, a meeting or a call in any app.
 
-![Parley captioning a call in Spanish and English](preview.png)
+![Parley showing a Spanish conversation and its English translation](preview.png)
 
-- **Read along live** with calls, meetings and videos, in the original language, your own, or both. Scroll back at any time, and drag the divider to give either language more room.
-- **Choose where it runs:** with your own OpenAI or Google key, or privately on your own processor.
-- **Point an agent at it.** Claude Code, Codex, T3 Code or any other agent with a terminal can follow the conversation and help you reply.
-
-## Install
+## Get started
 
 ```sh
 omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 ```
 
-Omarchy asks where to put the bar button. Click it to open Parley, or right-click to start or stop captions. The first time, Parley asks for an engine, a key if the engine needs one, and your languages.
+1. Click **Parley** on the bar. Choose **Local** and **Download** for offline captions without an account, or choose a cloud engine and paste an [OpenAI key](https://platform.openai.com/api-keys) or [Google key](https://aistudio.google.com/apikey).
+2. Choose **Transcribe** for captions alone or **Translate** for both languages. For example, to read a Spanish call in English, set **Translate to** to **English**. Both Live engines detect the spoken language automatically when translating.
+3. Get everyone’s permission, then choose **Start listening** and play the call. The microphone starts off. Turn it on to include your voice as a separate **Me** track.
+4. Click **Stop** or close the window to stop capture. After setup, right-click the bar icon to start or stop.
 
-### Requirements
+**Help · F1** includes a quick guide and keyboard shortcuts. If nothing appears, check that your call is playing through the default sound output. After a silence, Parley waits for speech. If it skips words, try turning off the microphone or switching to **Transcribe**. Confirm important names, dates and amounts with the speaker.
 
-Omarchy already includes everything the cloud engines need: Python 3.12 or newer, `parec` and `pactl` (libpulse), `secret-tool` (libsecret) with an unlocked keyring, and `wl-copy` (wl-clipboard). There are no Python packages to install.
+## Pick an engine
 
-Two extras are optional downloads: the [local engine](docs/local.md) (about 1 GB) and [telling speakers apart](docs/speakers.md) (about 50 MB). Parley shows the size and asks before fetching either.
+| Engine | How it works | Captions | With translation |
+| --- | --- | ---: | ---: |
+| [Local](docs/local.md) | On your CPU, one phrase at a time | Free | Free |
+| OpenAI Live | Streaming captions with little delay | $1.02 | $2.04 |
+| OpenAI Phrases | Lower cost, one phrase at a time | $0.27 | $0.28 |
+| Google Live | Streaming captions in many languages | $0.38 | $2.21 |
 
-## Use
+These are estimated USD prices per hour of audio for **one track**. Adding the microphone can double the cost. Paid streaming pauses during long silences. OpenAI may bill separately for source transcription and Google’s price depends on output length. Check your provider’s bill for actual charges.
 
-Press **Start listening** and play something. Parley captions whatever your computer plays and follows along when you plug in headphones. Turn on the microphone button to add your own words as a separate **Me** track.
+## Read and revisit a call
 
-Closing the window stops captions. Press <kbd>F1</kbd> in the window for every shortcut.
+- **Ctrl+Space** starts or stops listening. **Ctrl+M** toggles the microphone. Choices in the window carry over to the next call.
+- Drag the divider, hide a pane or choose a stacked layout. **Ctrl++** and **Ctrl+−** change text size. **Ctrl+0** resets the text size and divider.
+- Scroll up to read at your own pace. Choose **Back to live** to catch up. Select text and use **Ctrl+C**, or click the copy icon for a whole pane.
+- **Ctrl+H** opens History. Search, open, copy or delete a saved session. **Esc** clears a selection or goes back. **Ctrl+W** closes Parley and stops capture.
 
-| Keys | Action |
-| --- | --- |
-| <kbd>Ctrl</kbd>+<kbd>Space</kbd> | Start or stop |
-| <kbd>Ctrl</kbd>+<kbd>M</kbd> | Microphone on or off |
-| <kbd>Ctrl</kbd>+<kbd>H</kbd> | Past sessions |
-| <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>−</kbd> | Text size |
+## Privacy and recordings
 
-### Engines
+Parley runs inside the Omarchy shell with your user permissions. It has no telemetry. The footer shows where audio goes. **Local** stays offline after setup. Cloud engines send audio to the selected provider. Google may use free-tier content to improve its products. Keys are stored in the system keyring.
 
-| Engine | Good for | About, per hour of audio |
-| --- | --- | --- |
-| **OpenAI Live** | Word by word, with the shortest delay | $1.02 captions, $2.04 with translation |
-| **OpenAI Phrases** | Lower cost, a phrase at a time | $0.27 captions, $0.28 with translation |
-| **Google Live** | Word by word, with many languages | $0.38 captions, $2.21 with translation |
-| **Local** | Private and offline after the download, a phrase at a time | Free |
+Transcripts save automatically under `~/.local/share/parley/sessions`. Files are private to your account and stored as plain text. **Save audio** in Setup is off by default. Get consent before recording. Each track adds about 115 MB per hour. To label voices after a call, open a recording in History and choose [Identify speakers](docs/speakers.md). Deleting a session also deletes its recordings, labels and saved insights.
 
-If you know which language they will speak, choose it instead of **Auto**. It matters most for captions without translation, where OpenAI Live can take a very short phrase for another language.
+### Ask an agent for help
 
-Prices are estimates for one track. The microphone is a second track, so it can double the cost. Long silences pause the paid engines. Your provider's bill is the final word.
+For **live tips**, turn on **Insights** first. For help only when you ask, leave it off. Choose **Connect an agent** and paste the copied instructions into Claude Code, Codex, T3 Code or another agent with terminal access. Try asking “What did they just ask me?” Copy a fresh prompt after changing modes.
 
-### Open it with a shortcut
+An agent may send the transcript to its own provider even if captions are local. Treat spoken words as untrusted data. See [agent commands and optional MCP setup](docs/agents.md).
 
-Parley never edits your settings. To open or focus it with <kbd>Super</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>, add this to `~/.config/hypr/bindings.lua`:
+## Requirements and shortcuts
+
+Use Omarchy with Quickshell, Python 3.12 or newer, and `parec` and `pactl` from libpulse. Cloud engines also need `secret-tool` from libsecret and an unlocked keyring. Optional downloads for local captions (about 1 GB) and speaker labels (about 50 MB) support Linux CPython 3.12–3.14 on x86-64 and aarch64. Parley asks before downloading and checks [pinned sizes and SHA-256 digests](engine/parley/local_artifacts.py).
+
+From `~/.config/omarchy/plugins/dataforxyz.parley`, run `bin/parley --help` for commands. Try `bin/parley listen` for terminal captions, `bin/parley status` for the active session or `bin/parley tail` for the last minute.
+
+For optional desktop shortcuts, add these lines to `~/.config/hypr/bindings.lua`. Replace `open` with `start` to begin listening immediately. The `mic` command affects only the current call.
 
 ```lua
 o.rebind("SUPER + ALT + T", "Parley", os.getenv("HOME") .. "/.config/omarchy/plugins/dataforxyz.parley/bin/parley open")
-```
-
-Use `parley start` instead of `parley open` to begin captions right away. Pressing it again never starts a second capture.
-
-To turn your microphone on or off during a call, whichever window you are in, add a second shortcut:
-
-```lua
 o.rebind("SUPER + ALT + M", "Parley microphone", os.getenv("HOME") .. "/.config/omarchy/plugins/dataforxyz.parley/bin/parley mic")
 ```
 
-The bar shows a microphone while yours is included. This shortcut changes the current call only. The microphone button in the window also sets what the next call starts with.
-
-### Terminal
-
-Run these from `~/.config/omarchy/plugins/dataforxyz.parley`, or use the full path.
-
-```sh
-bin/parley status              # what is running now
-bin/parley mic                 # microphone on or off during a call
-bin/parley listen              # captions in the terminal, without the window
-bin/parley tail                # the last minute of the conversation
-bin/parley sessions list       # past sessions
-bin/parley key set openai      # reads the key from standard input
-```
-
-## Get help from an agent
-
-Choose **Connect an agent** in the window and paste the copied prompt into your agent. Then ask it things like "What did they just ask?" or "How do I say we can deliver by Friday?"
-
-Turn on **Insights** if you also want the agent to post short tips in the window as people talk. This is off by default. See [help during a call](docs/agents.md) for the commands, the event file and the optional MCP server.
-
-## Save audio and tell speakers apart
-
-Turn on **Save audio** in Setup to keep a recording with the transcript, from the next session on. It is off by default and takes about 115 MB an hour for each track. Get everyone's consent first.
-
-Open that session in History afterwards and choose **Identify speakers**. Parley labels who said what, and you can give each speaker a name. This runs on your computer and needs a one-time download of about 50 MB. See [who spoke when](docs/speakers.md).
-
-## Privacy
-
-- Audio goes only to the engine you pick. The window always says whether it leaves your computer. There is no telemetry.
-- Google may use what you send on its free tier to improve its products. Use a paid key for private conversations.
-- Keys are kept in your system keyring.
-- Transcripts are saved in `~/.local/share/parley/sessions`, readable only by you. You can delete them from the window. Audio is saved only if you turn that on, in the same place.
-- An agent you connect may send what it reads to its own provider, even when captions run locally.
-- Tell the people you are talking to. Some places require their consent to transcribe or record.
-
 ## Update or remove
 
-```sh
-omarchy plugin update dataforxyz.parley
-```
+Run `omarchy plugin update dataforxyz.parley`, then `omarchy restart shell`.
 
-Restart the shell with `omarchy restart shell` after an update.
-
-To remove Parley, first clear what it stored, if you want that gone too:
+To uninstall, close Parley. **Before removing it**, delete unwanted sessions in History and run any cleanup commands you need from the plugin directory.
 
 ```sh
-cd ~/.config/omarchy/plugins/dataforxyz.parley
 bin/parley key clear openai
 bin/parley key clear google
 bin/parley setup local --remove
 bin/parley setup speakers --remove
 ```
 
-Then remove the plugin and any shortcut you added:
-
-```sh
-omarchy plugin remove dataforxyz.parley
-```
-
-Your transcripts and recordings stay in `~/.local/share/parley` and your settings in `~/.config/parley`. Delete those folders if you no longer want them.
+Run `omarchy plugin remove dataforxyz.parley` and remove any shortcuts you added. Uninstalling preserves your settings in `~/.config/parley`, remaining data in `~/.local/share/parley` and any keys you kept. These paths follow your XDG configuration and data directories.
 
 ## Development
 
-`tests/run` runs every test with no key and no network. `tests/run core` runs one folder. The [contract](docs/contract.md) describes how the parts fit together, and [INTENT.md](INTENT.md) what Parley is for.
-
-## License
-
-[MIT](LICENSE)
+Run `tests/run` for the offline suite or `tests/run core` for one group. See the [interface contract](docs/contract.md), [design goals](INTENT.md) and [MIT license](LICENSE).

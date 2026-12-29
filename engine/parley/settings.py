@@ -1,9 +1,7 @@
 """Validate live settings separately from atomic, explicit settings writes."""
 import fcntl
 import json
-import os
 import re
-import tempfile
 
 from . import engines, paths
 
@@ -66,9 +64,7 @@ def update(changes: dict) -> dict:
     if not all(valid(k, v) for k, v in changes.items()):
         raise ValueError("invalid settings")
     path = paths.settings_file()
-    directory = paths.private_dir(path.parent)
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
+    with paths.folder(paths.private_dir(path.parent)) as fd:
         fcntl.flock(fd, fcntl.LOCK_EX)
         current, lost = read()
         if lost and "engine" not in changes:
@@ -76,16 +72,7 @@ def update(changes: dict) -> dict:
         result = current | changes
         if not result["showSource"] and not result["showTarget"]:
             raise ValueError("both sides hidden")
-        with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as out:
-            try:
-                json.dump(result, out, indent=2, allow_nan=False)
-                out.write("\n")
-                out.flush()
-                os.fsync(out.fileno())
-                os.replace(out.name, path)
-            finally:
-                if os.path.exists(out.name):
-                    os.unlink(out.name)
+        with paths.atomic_write(fd, path.name) as out:
+            json.dump(result, out, indent=2, allow_nan=False)
+            out.write("\n")
         return result
-    finally:
-        os.close(fd)

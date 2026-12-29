@@ -84,12 +84,9 @@ def _lock():
     # Serialize installs and removal without leaving a lock file in the data dir.
     base = paths.data_dir()
     base.mkdir(parents=True, mode=0o700, exist_ok=True)
-    fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
+    with paths.folder(base) as fd:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
-    finally:
-        os.close(fd)
 
 
 def _directory(path):
@@ -290,7 +287,8 @@ def _run(args):
     try:
         action = "Remove" if args.remove else "Download"
         if not args.json or not args.yes:
-            print(f'{action} Parley {kind} ({total / 1e6:.1f} MB download)\n'
+            size = "" if args.remove else f" ({total / 1e6:.1f} MB download)"
+            print(f'{action} Parley {kind}{size}\n'
                   f'{status["runtime"]}\n{status["models"]}', file=sys.stderr)
         if not args.yes:
             print("Continue? [y/N] ", file=sys.stderr, end="", flush=True)

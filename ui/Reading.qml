@@ -31,21 +31,12 @@ Item {
 
   Pane {
     id: source
-    service: reading.service
-    archive: reading.archive
-    stream: reading.book.source
-    book: reading.book
-    onRename: (control, number) => reading.desk.rename(control, number)
-    title: service.strings.t("original")
-    language: reading.desk.language(reading.desk.automatic(reading.config) ? "auto" : reading.config.source)
-    waiting: service.strings.t(service.busy ? "waitingAudio" : "emptySource")
-    both: reading.both
+    reader: reading
+    original: true
     visible: reading.original
     x: reading.columns && reading.rtl ? parent.width - width : 0
     width: both && reading.columns ? reading.share : parent.width
     height: both && !reading.columns ? reading.share : parent.height
-    onHideRequested: service.change({showSource: false})
-    onZoom: steps => reading.zoom(steps)
   }
 
   MouseArea {
@@ -99,21 +90,12 @@ Item {
 
   Pane {
     id: target
-    service: reading.service
-    archive: reading.archive
-    stream: reading.book.target
-    book: reading.book
-    onRename: (control, number) => reading.desk.rename(control, number)
-    title: service.strings.t("translation")
-    language: reading.desk.language(reading.config.target)
-    waiting: service.strings.t(service.busy ? "waitingTranslation" : "emptyTarget")
-    both: reading.both
+    reader: reading
+    original: false
     visible: reading.translated
     x: reading.columns && !reading.rtl ? parent.width - width : 0
     y: reading.columns ? 0 : parent.height - height
     width: both && reading.columns ? reading.span - reading.share : parent.width
     height: both && !reading.columns ? reading.span - reading.share : parent.height
-    onHideRequested: service.change({showTarget: false})
-    onZoom: steps => reading.zoom(steps)
   }
 }

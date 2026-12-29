@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -44,16 +45,17 @@ Item {
       contentHeight: line.implicitHeight
       boundsBehavior: Flickable.StopAtBounds
       Ui.WheelScroll { flickable: view }
+      Controls.ScrollBar.vertical: ScrollHandle {}
       Keys.onUpPressed: contentY = Math.max(0, contentY - Style.space(20))
       Keys.onDownPressed: contentY = Math.max(0, Math.min(contentHeight - height, contentY + Style.space(20)))
       Label {
         id: line
-        width: parent.width
+        width: parent.width - Style.space(10)
         text: insights.index < insights.count ? insights.book.notes.get(insights.index).words : insights.tr.t("waitingInsight")
         y: Math.max(0, (view.height - implicitHeight) / 2)
         font.pixelSize: Style.font.subtitle
         wrapMode: Text.Wrap
-        opacity: insights.count ? 1 : 0.75
+        opacity: insights.count ? 1 : 0.9
         onTextChanged: view.contentY = 0
       }
       Rectangle {

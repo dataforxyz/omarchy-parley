@@ -56,6 +56,26 @@ tools = ("sway", "swaymsg", "qs", "quickshell", "wtype", "grim", "wl-paste")
 
 @unittest.skipUnless((OMARCHY / "shell").exists() and all(map(shutil.which, tools)), "Omarchy and headless sway required")
 class Window(unittest.TestCase):
+    def test_help_and_escape(self):
+        with display("first", "420x260", theme="catppuccin-latte", language="es") as d:
+            d.click("Ayuda · F1")
+            self.assertIn("platform.openai.com/api-keys", " ".join(d.probe("labels")))
+            d.keys("Right")
+            d.wait(lambda: "Ctrl+Space" in d.probe("labels"))
+            d.keys("Escape")
+            self.assertTrue(d.state()["setup"])
+            self.assertNotIn({"args": ["engine"]}, d.calls())
+        with display() as d:
+            d.keys("F1")
+            d.click("Close help")
+            d.keys("Escape")
+            self.assertTrue(d.state()["loaded"])
+            self.assertEqual(d.state()["phase"], "listening")
+            d.click("Connect an agent")
+            d.until(lambda s: s["notice"] == "promptCopied")
+            self.assertTrue(any(b["name"] == "Connect an agent" and b["focused"] for b in d.tools()))
+            self.assertIn("Audio goes to OpenAI", d.probe("labels"))
+
     def test_regression_fresh_start(self):
         with display("empty") as d:
             d.keys("w", ctrl=True)
@@ -163,6 +183,8 @@ class Window(unittest.TestCase):
 
     def test_regression_duration_and_search(self):
         with display("history") as d:
+            self.assertIn("Transcripts on this computer", d.probe("labels"))
+            self.assertNotIn("Audio goes to OpenAI", d.probe("labels"))
             with self.subTest("duration"):
                 self.assertIn("10:25", d.probe("labels"))
             d.keys(text="plaza")
@@ -194,6 +216,9 @@ class Window(unittest.TestCase):
             self.assertFalse(d.state()["settings"]["saveAudio"])
             d.click("Setup")
             self.assertIn("consent", " ".join(d.probe("labels")))
+            d.click("Include my microphone as a separate track")
+            self.assertIn("About $4.08 USD/hour with mic", " ".join(d.probe("labels")))
+            d.click("Stop including my microphone")
             d.click("Save audio")
             d.click("Start listening")
             d.until(lambda s: s["phase"] == "listening" and s["recording"])
@@ -317,7 +342,7 @@ class Window(unittest.TestCase):
     def test_stop_shortcut_beats_whatever_has_focus(self):
         with display("empty") as d:
             for name, *then in (("Include my microphone as a separate track",), ("engine", "Escape"),
-                                ("engine", "Down", "Down"), ("source", "Down"), (None, "F1")):
+                                ("engine", "Down", "Down"), ("target", "Down"), (None, "F1")):
                 with self.subTest(name=name, then=then):
                     d.click("Start")
                     d.until(lambda s: s["phase"] == "listening")
@@ -329,7 +354,9 @@ class Window(unittest.TestCase):
                     before = d.state()["settings"]
                     d.keys("space", ctrl=True)
                     self.assertEqual(d.until(lambda s: s["phase"] == "idle")["settings"], before)
-                    self.assertEqual(d.calls()[-1].get("command", {}).get("cmd"), "stop")
+                    # A preferences write may finish after the engine stopped.
+                    commands = [row["command"]["cmd"] for row in d.calls() if "command" in row]
+                    self.assertEqual(commands[-1], "stop")
 
     def test_refusal_goes_back_to_the_last_accepted_choice(self):
         with display("empty") as d:
@@ -501,7 +528,7 @@ class Window(unittest.TestCase):
     def test_identify_speakers(self):
         with display("speakers") as d:
             d.click("Identify speakers")
-            d.wait(lambda: any("800 MB" in label for label in d.probe("labels")))
+            d.wait(lambda: any("49 MB" in label for label in d.probe("labels")))
             self.assertNotIn("--yes", str(d.calls()))
             d.click("Download")
             d.until(lambda s: s["downloading"])
@@ -644,8 +671,11 @@ class Window(unittest.TestCase):
             d.until(lambda s: s["phase"] == "listening")
             self.assertTrue((d.work / "saved").exists())
             self.assertNotIn("test-only", str(d.calls()) + d.log.read_text())
+            d.click("mode")
+            d.keys("Down", "Return")
+            d.until(lambda s: s["settings"]["mode"] == "transcribe" and len(s["panes"]) == 1)
             d.click("source")
-            d.keys(text="fran")
+            d.keys(text="francais")
             d.keys("Return")
             d.until(lambda s: s["settings"]["source"] == "fr")
             d.click("source")
@@ -654,9 +684,6 @@ class Window(unittest.TestCase):
             d.until(lambda s: s["problem"] == "unsupported-language" and s["settings"]["source"] == "fr")
             self.assertEqual("listening", d.state()["phase"])
             d.click("Dismiss")
-            d.click("mode")
-            d.keys("Down", "Return")
-            d.until(lambda s: s["settings"]["mode"] == "transcribe" and len(s["panes"]) == 1)
             d.keys("m", ctrl=True)
             d.keys("i", ctrl=True)
             d.click("Connect an agent")

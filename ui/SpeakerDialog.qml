@@ -4,24 +4,9 @@ import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
 
-Controls.Popup {
+Popup {
   id: dialog
-  required property var desk
-  readonly property var service: desk.service
   readonly property var models: service.speakerModels
-  readonly property var tr: service.strings
-  modal: true
-  focus: true
-  x: (desk.width - width) / 2
-  y: Math.max(desk.popupInset, (desk.height - height) / 2)
-  width: Math.min(desk.width - Style.space(20), Style.space(440))
-  padding: Style.space(14)
-  background: Rectangle {
-    color: Commons.Color.background
-    border.color: Commons.Color.popups.border
-    radius: Style.cornerRadius
-  }
-  Controls.Overlay.modal: Rectangle { color: Util.alpha(Commons.Color.background, 0.38) }
   closePolicy: models.running ? Controls.Popup.NoAutoClose : Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
   onOpened: {
     models.check()
@@ -75,9 +60,8 @@ Controls.Popup {
         Accessible.name: dialog.tr.t("count")
         Layout.preferredWidth: Style.space(74)
         inputMethodHints: Qt.ImhDigitsOnly
-        validator: RegularExpressionValidator { regularExpression: /[1-9][0-9]*/ }
+        validator: RegularExpressionValidator { regularExpression: /([1-9]|[12][0-9]|3[0-2])?/ }
         onAccepted: dialog.submit()
-        Keys.onReturnPressed: dialog.submit()
       }
       Tool {
         id: start

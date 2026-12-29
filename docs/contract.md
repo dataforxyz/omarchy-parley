@@ -83,7 +83,7 @@ Unknown keys are kept on write, invalid values fall back to the default on read.
 
 ## CLI: `bin/parley`
 
-Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothing live/found.
+Every read command takes `--json`. Exit codes are 0 for success, 1 for failure, 2 for incorrect usage and 3 for no matching session or data. `sessions show --max-bytes N` exits 4 before reading a larger journal. The window uses a 32 MiB limit.
 
 | Command | Does | Owner |
 |---|---|---|
@@ -152,15 +152,6 @@ Off by default. With `saveAudio` on, the core also writes what it records, one f
 
 `Service.qml` (kind `service`) owns the engine Process and all live state. `Window.qml` (kind `panel`) is a `FloatingWindow`. `BarWidget.qml` (kind `bar-widget`). `keepLoaded: true`. `open(payloadJson)` accepts `{"action":"open"|"start"}`; opening an open window focuses it, and never starts a second capture. **The microphone control shows what the engine reports, not what was asked for:** it is off only once the engine has confirmed that. Settings are read again before a start, and the settings in `session.started` win over the ones on screen. Text goes to child processes as separate arguments or stdin, never through a shell string. Keys go only through stdin.
 
-## Ownership while building in parallel
+## Testing
 
-| Worker | Files |
-|---|---|
-| core | `bin/parley`, `engine/parley/{cli,core,audio,segments,sessions,settings,keys,vad,paths}.py`, `tests/core/` |
-| cloud | `engine/parley/{ws,http}.py`, `engine/parley/engines/{openai_live,openai_phrases,google_live}.py`, `tests/cloud/` |
-| local | `engine/parley/engines/local.py`, `engine/parley/localsetup.py`, `tests/local/`, `docs/local.md` |
-| window | `manifest.json`, `*.qml`, `ui/`, `i18n/`, `tests/ui/` |
-| agent | `engine/parley/agent.py`, `docs/agents.md`, `tests/agent/` |
-| manager | this file, `engines/base.py`, `README.md`, `INTENT.md`, `tests/run`, `tests/e2e/`, everything else |
-
-Tests use `unittest`, need no key, network or real audio device, and each folder finishes in under a minute. Audio tests run in a private PipeWire instance with its own `XDG_RUNTIME_DIR`, never the machine's own.
+`tests/run` uses no provider keys or network. Audio tests use a private PipeWire instance. UI tests run actual Quickshell windows on a private headless display. The [optional local replay](local.md#replay-the-sample-call) uses previously downloaded models.

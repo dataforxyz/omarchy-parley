@@ -45,6 +45,17 @@ class Cli(PrivateHome, unittest.TestCase):
         self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout)["key"], "unavailable")
 
+    def test_help_is_descriptive_and_parse_errors_hide_values(self):
+        help_text = self.cli(CLI, "--help").stdout.decode()
+        self.assertIn("captions and translation", help_text)
+        self.assertIn("manage provider keys in the system keyring", help_text)
+        key_help = self.cli(CLI, "key", "set", "--help").stdout.decode()
+        self.assertIn("provider", key_help)
+        self.assertIn("stdin", key_help)
+        secret = "do-not-print-this"
+        result = self.cli(CLI, "key", "set", "example", secret, code=2)
+        self.assertNotIn(secret.encode(), result.stdout + result.stderr)
+
     def test_engines(self):
         self.script("secret-tool", "echo test-secret-value")
         result = self.cli(sys.executable, SCRIPTED, "key", "engines", "--json")
@@ -93,6 +104,8 @@ class Cli(PrivateHome, unittest.TestCase):
         self.assertNotEqual(inode, transcript.stat().st_ino)
         printed = self.cli(CLI, "sessions", "show", journal.id).stdout.decode()
         self.assertEqual(printed, transcript.read_text())
+        refused = self.cli(CLI, "sessions", "show", journal.id, "--json", "--max-bytes", "1", code=4)
+        self.assertFalse(refused.stdout)
         self.assertLess(printed.index("first"), printed.index("second"))
         self.assertLess(printed.index("second"), printed.index("third"))
 

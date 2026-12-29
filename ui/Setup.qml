@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -11,7 +12,9 @@ Flickable {
   readonly property var tr: service.strings
   readonly property var engine: service.engine
   readonly property bool local: !!engine && engine.id === "local"
-  readonly property bool shortForm: height < Style.space(370)
+  readonly property string keyPage: !engine ? "" : engine.provider === "openai" ? "https://platform.openai.com/api-keys" :
+      engine.provider === "google" ? "https://aistudio.google.com/apikey" : ""
+  readonly property bool shortForm: height < Style.space(430)
   readonly property bool missing: local && engine.available === "not-set-up"
   readonly property bool requireKey: service.needsKey || ["bad-key", "no-key"].includes(service.problem)
   property bool replaceKey: false
@@ -21,13 +24,16 @@ Flickable {
   clip: true
   boundsBehavior: Flickable.StopAtBounds
   Ui.WheelScroll { flickable: setup }
+  Controls.ScrollBar.vertical: ScrollHandle {}
   function reset() {
     secret.clear()
     replaceKey = false
   }
   onVisibleChanged: {
     reset()
+    contentY = 0
     if (visible && missing) service.localModels.check()
+    if (visible && keyVisible) secret.forceActiveFocus()
   }
   onMissingChanged: if (visible && missing) service.localModels.check()
   onEngineChanged: reset()
@@ -39,7 +45,10 @@ Flickable {
     service.begin()
   }
   function submit() {
-    if (!start.enabled) return
+    if (!start.enabled) {
+      if (keyVisible) secret.forceActiveFocus()
+      return
+    }
     if (keyVisible) {
       service.saveKey(secret.text.trim(), setup.finish)
       secret.clear()
@@ -63,10 +72,10 @@ Flickable {
 
   ColumnLayout {
     id: column
-    width: Math.min(setup.width - Style.space(40), Style.space(460))
+    width: Math.min(setup.width - Style.space(32), Style.space(500))
     x: Math.round((setup.width - width) / 2)
     y: Math.max(Style.space(setup.shortForm ? 6 : 16), Math.round((setup.height - implicitHeight) / 2))
-    spacing: Style.space(setup.shortForm ? 4 : 12)
+    spacing: Style.space(setup.shortForm ? 3 : 12)
     RowLayout {
       Label {
         text: "󰨖"
@@ -78,6 +87,11 @@ Flickable {
         font.bold: true
         font.pixelSize: setup.shortForm ? Style.font.heading : Style.font.display
         Layout.fillWidth: true
+      }
+      Tool {
+        iconText: "󰋗"
+        label: setup.tr.t("help")
+        onClicked: setup.desk.showHelp()
       }
       Tool {
         visible: setup.service.settings.setupDone
@@ -92,29 +106,15 @@ Flickable {
       wrapMode: Text.Wrap
       font.pixelSize: Style.font.subtitle
     }
-    RowLayout {
-      Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
+    ChoicePair {
+      desk: setup.desk
       enabled: !setup.service.localModels.running && !setup.service.savingKey
-      Chooser {
-        desk: setup.desk
-        kind: "engine"
-        bordered: true
-        Layout.fillWidth: true
-        Layout.preferredWidth: 2
-      }
-      Chooser {
-        desk: setup.desk
-        kind: "mode"
-        bordered: true
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1.2
-      }
     }
     Label {
       Layout.fillWidth: true
       text: setup.engine ? setup.desk.engineSummary(setup.engine) : ""
       wrapMode: Text.Wrap
-      opacity: 0.88
+      color: setup.desk.accent
     }
     RowLayout {
       visible: !!setup.engine && !!setup.engine.provider && !setup.keyVisible
@@ -122,54 +122,52 @@ Flickable {
         Layout.fillWidth: true
         text: setup.tr.t("keyStored")
       }
-      Tool { label: setup.tr.t("replace"); onClicked: setup.replaceKey = true }
+      Tool { label: setup.tr.t("replace"); onClicked: { setup.replaceKey = true; secret.forceActiveFocus() } }
     }
-    Field {
-      id: secret
+    RowLayout {
       visible: setup.keyVisible
-      enabled: !setup.service.savingKey
       Layout.fillWidth: true
-      echoMode: TextInput.Password
-      maximumLength: 16384
-      inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-      hint: setup.tr.t("keyHint").arg(setup.desk.provider(setup.engine))
-      onAccepted: setup.submit()
+      Field {
+        id: secret
+        enabled: !setup.service.savingKey
+        Layout.fillWidth: true
+        password: true
+        passwordMaskDelay: 0
+        maximumLength: 16384
+        inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+        hint: setup.tr.t("keyHint").arg(setup.desk.provider(setup.engine))
+        onAccepted: setup.submit()
+      }
+      Tool {
+        visible: !!setup.keyPage
+        label: setup.tr.t("getKey")
+        hint: setup.keyPage
+        iconText: "󰏌"
+        onClicked: Qt.openUrlExternally(setup.keyPage)
+      }
     }
     Label {
       visible: setup.keyVisible && (!setup.shortForm || (setup.engine && setup.engine.key === "unavailable"))
       text: setup.tr.t(setup.engine && setup.engine.key === "unavailable" ? "error.keyring" : "keyring")
       Layout.fillWidth: true
       wrapMode: Text.Wrap
-      opacity: 0.76
+      opacity: 0.9
+    }
+    Label {
+      visible: !!setup.engine && setup.engine.provider === "google"
+      Layout.fillWidth: true
+      text: setup.tr.t("googleFree")
+      wrapMode: Text.Wrap
     }
     ModelControls {
       visible: setup.local
       models: setup.service.localModels
       missing: setup.missing
     }
-    RowLayout {
-      Chooser {
-        desk: setup.desk
-        kind: "source"
-        bordered: true
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-      }
-      Label {
-        visible: setup.service.settings.mode === "translate"
-        text: Commons.I18n.rightToLeft ? "←" : "→"
-      }
-      Chooser {
-        desk: setup.desk
-        kind: "target"
-        visible: setup.service.settings.mode === "translate"
-        bordered: true
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-      }
-    }
+    ChoicePair { desk: setup.desk; languages: true }
     RowLayout {
       Tool {
+        checkable: true
         label: setup.tr.t("saveAudio")
         selected: setup.service.settings.saveAudio
         onClicked: setup.service.change({saveAudio: !setup.service.settings.saveAudio})
@@ -187,18 +185,24 @@ Flickable {
         opacity: 0.86
       }
     }
-    Tool {
-      id: start
-      label: setup.tr.t("startListening")
-      iconText: "󰐊"
-      foreground: Commons.Color.accent
-      active: true
-      Layout.fillWidth: true
+    RowLayout {
       Layout.topMargin: setup.shortForm ? 0 : Style.spacing.lg
-      Layout.preferredHeight: Style.space(setup.shortForm ? 30 : 36)
-      enabled: !!setup.engine && setup.service.ready && !setup.missing && !setup.service.localModels.running && !setup.service.savingKey &&
-               (!setup.keyVisible || secret.text.trim().length > 0)
-      onClicked: setup.submit()
+      MicButton { desk: setup.desk; Layout.fillHeight: true }
+      Tool {
+        id: start
+        label: setup.tr.t(setup.missing ? "downloadFirst" : setup.keyVisible && !secret.text.trim() ? "keyFirst" :
+                          setup.service.settings.mic ? "startMic" : "startListening")
+        iconText: "󰐊"
+        foreground: enabled ? setup.desk.accent : setup.desk.ink
+        opacity: enabled ? 1 : 0.85
+        active: enabled
+        bordered: !enabled
+        Layout.fillWidth: true
+        Layout.preferredHeight: Style.space(setup.shortForm ? 30 : 36)
+        enabled: !!setup.engine && setup.service.ready && !setup.missing && !setup.service.localModels.running && !setup.service.savingKey &&
+                 (!setup.keyVisible || secret.text.trim().length > 0)
+        onClicked: setup.submit()
+      }
     }
   }
 }

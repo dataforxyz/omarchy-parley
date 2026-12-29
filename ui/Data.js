@@ -73,7 +73,7 @@ function segment(e) {
 }
 
 function startOf(e, fallback = e.t) {
-  return Number.isFinite(e.start) && e.start >= 0 ? e.start : fallback
+  return Number.isFinite(e.start) && e.start >= 0 && e.start < 32503680000 ? e.start : fallback
 }
 
 function compare(a, b) {

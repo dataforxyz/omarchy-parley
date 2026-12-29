@@ -5,11 +5,9 @@ import fcntl
 import json
 import math
 import os
-import stat
 import struct
 import subprocess
 import sys
-import uuid
 from contextlib import ExitStack
 from datetime import datetime
 
@@ -26,17 +24,9 @@ class Problem(Exception):
         super().__init__(detail)
 
 
-def _open(directory, name):
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise ValueError("Expected a regular file")
-    return os.fdopen(fd, "rb")
-
-
 def _read(directory):
     try:
-        with _open(directory, _RESULT) as file:
+        with sessions.open_regular(directory, _RESULT) as file:
             result = json.load(file)
     except FileNotFoundError:
         return None
@@ -56,19 +46,8 @@ def _read(directory):
 
 
 def _save(directory, result):
-    temp = f".speakers-{uuid.uuid4().hex}.tmp"
-    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(result, file, allow_nan=False, ensure_ascii=False)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temp, _RESULT, src_dir_fd=directory, dst_dir_fd=directory)
-    finally:
-        try:
-            os.unlink(temp, dir_fd=directory)
-        except FileNotFoundError:
-            pass
+    with paths.atomic_write(directory, _RESULT) as file:
+        json.dump(result, file, allow_nan=False, ensure_ascii=False)
 
 
 def _frames(file):
@@ -91,7 +70,7 @@ def _frames(file):
 def _metadata(directory):
     # Read from the locked folder and keep only timing metadata, not call text.
     recordings, segments, changes = {}, [], []
-    with _open(directory, paths.EVENTS) as events:
+    with sessions.open_regular(directory, paths.EVENTS) as events:
         for line in events:
             try:
                 event = json.loads(line)
@@ -151,7 +130,7 @@ def _identify(directory, count, previous, progress):
             if track not in starts:
                 continue
             try:
-                file = stack.enter_context(_open(directory, f"audio-{track}.wav"))
+                file = stack.enter_context(sessions.open_regular(directory, f"audio-{track}.wav"))
             except OSError:
                 raise Problem("no-audio", "A saved recording is missing or unreadable.") from None
             inputs[track] = file, _frames(file), os.fstat(file.fileno())
@@ -232,7 +211,7 @@ def _run(args):
             print(f"\rAnalyzed {done:.0f} / {total:.0f} seconds", end="", file=sys.stderr, flush=True)
 
     try:
-        with sessions._directory(args.id) as (_, directory):
+        with sessions.directory(args.id) as (_, directory):
             if not args.show:
                 fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result = _read(directory)

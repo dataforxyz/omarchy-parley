@@ -9,10 +9,9 @@ import stat
 import struct
 import tempfile
 import time
-import uuid
 import unicodedata
 from collections import deque
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from datetime import datetime
 
 from . import clock, paths
@@ -42,10 +41,10 @@ def ordered(events):
     return sorted(rows, key=lambda e: (e.get("start", e["t"]), e.get("seg", 0)))
 
 
-def request(command: dict) -> dict:
+def request(command: dict, *, timeout=2) -> dict:
     try:
         with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(2)
+            sock.settimeout(timeout)
             sock.connect(str(paths.control_socket()))
             sock.sendall(json.dumps(command).encode() + b"\n")
             with sock.makefile("rb") as reply:
@@ -196,29 +195,20 @@ class Journal:
     def discard_empty(self):
         # The only provisional turn may have been retracted by its provider.
         if self.directory is not None and not self.has_words:
-            with _directory(self.id) as (parent, folder):
+            with directory(self.id) as (parent, folder):
                 if os.path.samestat(os.fstat(self.directory), os.fstat(folder)):
                     shutil.rmtree(self.id, dir_fd=parent)
             self.saved = False
 
     def _reorder(self):
-        # Publish a complete transcript in a single rename. A crash leaves the
-        # original append-only file readable until its replacement is ready.
-        temp = uuid.uuid4().hex
-        output = _append(self.directory, temp)
         try:
-            with output:
+            with paths.atomic_write(self.directory, paths.TRANSCRIPT) as output:
                 rows = ordered(events(self.id, strict=True))
                 if len(rows) != self.rows:
                     raise OSError("incomplete journal")
                 for item in rows:
                     output.write(readable(item) + "\n")
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temp, paths.TRANSCRIPT,
-                       src_dir_fd=self.directory, dst_dir_fd=self.directory)
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-            os.unlink(temp, dir_fd=self.directory)
             raise OSError("cannot put transcript in order") from exc
 
     def close(self):
@@ -232,26 +222,41 @@ class Journal:
 
 
 @contextmanager
-def _directory(session_id):
-    # Pin every Parley-owned path component. No symlink traversal on reads or deletes.
+def _root():
+    # Pin each directory for the lifetime of the operation. Never follow links.
+    with paths.folder(paths.data_dir()) as data, paths.folder(paths.sessions_dir().name, data) as parent:
+        yield parent
+
+
+def ids():
+    try:
+        with _root() as parent:
+            return [name for name in os.listdir(parent) if paths.SESSION_ID.fullmatch(name)]
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+@contextmanager
+def directory(session_id):
     paths.session_dir(session_id)  # validate before any disk access
-    with ExitStack() as stack:
-        data = os.open(paths.data_dir(), _DIR)
-        stack.callback(os.close, data)
-        parent = os.open(paths.sessions_dir().name, _DIR, dir_fd=data)
-        stack.callback(os.close, parent)
-        folder = os.open(session_id, _DIR, dir_fd=parent)
-        stack.callback(os.close, folder)
+    with _root() as parent, paths.folder(session_id, parent) as folder:
         yield parent, folder
 
 
-def events(session_id, *, strict=False):
+def open_regular(folder, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, "Expected a regular session file")
+    return os.fdopen(fd, "rb")
+
+
+def events(session_id, *, strict=False, max_bytes=None):
     try:
-        with _directory(session_id) as (_, folder):
-            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-            with os.fdopen(os.open(paths.EVENTS, flags, dir_fd=folder), "rb") as journal:
-                if not stat.S_ISREG(os.fstat(journal.fileno()).st_mode):
-                    raise OSError("invalid journal")
+        with directory(session_id) as (_, folder):
+            with open_regular(folder, paths.EVENTS) as journal:
+                if max_bytes is not None and os.fstat(journal.fileno()).st_size > max_bytes:
+                    raise OverflowError("Journal exceeds the requested size")
                 for line in journal:
                     try:
                         event = json.loads(line)
@@ -269,7 +274,7 @@ def events(session_id, *, strict=False):
 
 
 def delete(session_id):
-    with _directory(session_id) as (parent, folder):
+    with directory(session_id) as (parent, folder):
         # The writer holds this lock from before its first write until close.
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         shutil.rmtree(session_id, dir_fd=parent)
@@ -301,13 +306,6 @@ def _summary(session_id, live, query):
 
 def list_sessions(search="") -> list:
     live = request({"cmd": "status"})
-    folder = paths.sessions_dir()
-    if paths.data_dir().is_symlink() or folder.is_symlink() or not folder.is_dir():
-        return []
-    result = []
-    for item in folder.iterdir():
-        if paths.SESSION_ID.fullmatch(item.name):
-            summary = _summary(item.name, live, search.casefold())
-            if summary:
-                result.append(summary)
-    return sorted(result, key=lambda s: (s["t"], s["id"]), reverse=True)
+    query = search.casefold()
+    rows = (_summary(sid, live, query) for sid in ids())
+    return sorted(filter(None, rows), key=lambda s: (s["t"], s["id"]), reverse=True)

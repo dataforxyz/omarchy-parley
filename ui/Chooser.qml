@@ -1,31 +1,36 @@
 import QtQuick
+import QtQuick.Layouts
 import qs.Commons
 
 Tool {
   id: button
   required property var desk
   required property string kind
-  property bool compact: false
-  readonly property var config: desk.service.settings
+  readonly property var config: desk.settings
   readonly property bool automatic: kind === "source" && desk.automatic(config)
   readonly property string value: automatic ? "auto" : config[kind] || ""
   enabled: !automatic
+  opacity: automatic ? 0.9 : enabled ? 1 : 0.45
   label: kind === "engine" ? (desk.receiving ? desk.receiving.label : value)
        : kind === "mode" ? desk.tr.t(value)
-       : kind === "layout" ? desk.tr.t("layout." + value)
-       : compact && value !== "auto" ? value.toUpperCase() : desk.language(value)
+       : desk.setup && automatic ? desk.tr.t("detect")
+       : !desk.setup && desk.tiny && value !== "auto" ? value.toUpperCase() : desk.language(value)
   hint: desk.tr.t("choose." + kind).arg(label)
-  horizontalPadding: Style.space(15)
-  leftPadding: Style.space(6)
-  rightPadding: Style.space(19)
+  Layout.fillWidth: true
+  Layout.minimumWidth: 0
+  Layout.preferredWidth: Style.space(kind === "engine" ? 170 : kind === "mode" ? 114 : desk.tiny ? 80 : 120)
+  bordered: desk.setup && !automatic
+  horizontalPadding: Style.space(desk.tiny ? 17 : 22)
+  leftPadding: Style.space(desk.tiny ? 4 : 8)
+  rightPadding: Style.space(20)
   leftAlign: true
   onClicked: desk.pick(button, kind)
   Label {
     anchors.right: parent.right
-    anchors.rightMargin: Style.space(4)
+    anchors.rightMargin: Style.space(button.desk.tiny ? 3 : 6)
     anchors.verticalCenter: parent.verticalCenter
     visible: !button.automatic
     text: "󰅀"
-    opacity: 0.8
+    opacity: 0.9
   }
 }

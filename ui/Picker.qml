@@ -5,30 +5,25 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
 
-Controls.Popup {
+Popup {
   id: popup
-  required property var desk
   property string kind: ""
-  readonly property var service: desk.service
-  readonly property var tr: service.strings
   readonly property var options: service.settings
   readonly property bool languages: kind === "source" || kind === "target"
   readonly property var items: choices()
   property var anchor: null
-  modal: true
-  focus: true
+  readonly property point at: anchor ? anchor.mapToItem(desk, 0, 0) : Qt.point(0, 0)
+  x: Math.max(6, Math.min(desk.width - width - 6, at.x + (anchor && Commons.I18n.rightToLeft ? anchor.width - width : 0)))
+  y: Math.max(6 + desk.popupInset, Math.min(desk.height - height - 6, at.y + (anchor ? anchor.height : 0) + 3))
   padding: Style.space(8)
-  width: Math.min(desk.width - Style.space(12), Style.space(kind === "engine" ? 480 : 304))
-  height: Math.min(desk.height - desk.popupInset - Style.space(16), padding * 2 + fieldHeight + Math.min(8, Math.max(1, items.length)) * rowHeight)
+  preferredWidth: kind === "engine" ? 480 : 328
+  height: Math.min(room, padding * 2 + fieldHeight + Math.min(8, Math.max(1, items.length)) * rowHeight)
   readonly property int fieldHeight: languages ? Style.space(42) : 0
   readonly property int rowHeight: Style.space(kind === "engine" ? 58 : 34)
-  background: Rectangle {
-    color: Commons.Color.background
-    border.color: Commons.Color.popups.border
-    radius: Style.cornerRadius
-  }
-  Controls.Overlay.modal: Rectangle { color: Util.alpha(Commons.Color.background, 0.38) }
 
+  function fold(text) {
+    return text.toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  }
   function choices() {
     if (kind === "engine") return service.engines.map(e => ({
       id: e.id, name: e.label, note: desk.engineSummary(e),
@@ -38,9 +33,9 @@ Controls.Popup {
     if (kind === "layout") return ["auto", "rows", "columns"].map(l => ({id: l, name: tr.t("layout." + l)}))
     if (languages && service.engine) {
       const codes = (kind === "source" ? service.engine.sources : service.engine.targets) || []
-      const q = search.text.toLocaleLowerCase().trim()
+      const q = fold(search.text.trim())
       return codes.map(c => ({id: c, name: desk.language(c), native: c === "auto" ? "" : Qt.locale(c).nativeLanguageName}))
-        .filter(v => (v.name + " " + v.id + " " + v.native).toLocaleLowerCase().includes(q))
+        .filter(v => fold(v.name + " " + v.id + " " + v.native).includes(q))
     }
     return []
   }
@@ -49,9 +44,6 @@ Controls.Popup {
     anchor = control
     kind = name
     search.clear()
-    const point = control.mapToItem(desk, 0, 0)
-    x = Math.min(desk.width - width - 6, Math.max(6, point.x + (Commons.I18n.rightToLeft ? control.width - width : 0)))
-    y = Math.max(6 + desk.popupInset, Math.min(desk.height - height - 6, point.y + control.height + 3))
     open()
     list.currentIndex = Math.max(0, items.findIndex(item => item.id === options[name]))
     list.positionViewAtIndex(list.currentIndex, ListView.Contain)
@@ -67,9 +59,7 @@ Controls.Popup {
       service.choose(option.id)
       if (service.needsSetup && !service.busy) desk.setup = true
     } else {
-      const patch = {}
-      patch[kind] = option.id
-      service.change(patch)
+      service.change({[kind]: option.id})
     }
   }
 
@@ -107,10 +97,16 @@ Controls.Popup {
       Keys.onEnterPressed: popup.pick(currentIndex)
       Keys.onSpacePressed: popup.pick(currentIndex)
       Ui.WheelScroll { flickable: list }
+      Controls.ScrollBar.vertical: ScrollHandle {}
       delegate: Rectangle {
         id: row
         required property var modelData
         required property int index
+        Accessible.role: Accessible.ListItem
+        Accessible.name: modelData.name
+        Accessible.description: modelData.disabled ? popup.tr.t("stopForSetup") : modelData.note || ""
+        Accessible.selected: modelData.id === popup.options[popup.kind]
+        Accessible.onPressAction: popup.pick(index)
         width: list.width
         height: popup.rowHeight
         radius: Style.cornerRadius
@@ -120,7 +116,7 @@ Controls.Popup {
         RowLayout {
           anchors.fill: parent
           anchors.leftMargin: Style.space(8)
-          anchors.rightMargin: Style.space(8)
+          anchors.rightMargin: Style.space(12)
           Label {
             Layout.preferredWidth: Style.space(17)
             text: row.modelData.id === popup.options[popup.kind] ? "󰄬" : ""
@@ -136,8 +132,8 @@ Controls.Popup {
             Label {
               width: parent.width
               visible: !!row.modelData.note
-              text: row.modelData.disabled ? popup.tr.t("stopForSetup") : row.modelData.note || ""
-              opacity: 0.78
+              text: row.Accessible.description
+              opacity: 0.9
               wrapMode: Text.Wrap
               maximumLineCount: 2
               font.pixelSize: Style.font.bodySmall
@@ -146,7 +142,7 @@ Controls.Popup {
           Label {
             visible: popup.languages
             text: row.modelData.id
-            opacity: 0.65
+            opacity: 0.9
           }
         }
         MouseArea {

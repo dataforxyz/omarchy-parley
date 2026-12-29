@@ -1,6 +1,8 @@
 """Every path Parley uses. Nothing else builds paths."""
 import os
 import re
+import uuid
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}(-[0-9]+)?")
@@ -14,14 +16,36 @@ def _base(variable: str, default: str) -> Path:
     return Path(value) if value.startswith("/") else Path.home() / default
 
 
-def private_dir(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+@contextmanager
+def folder(name, parent=None):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
-        os.fchmod(fd, 0o700)
+        yield fd
     finally:
         os.close(fd)
+
+
+def private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with folder(path) as fd:
+        os.fchmod(fd, 0o700)
     return path
+
+
+@contextmanager
+def atomic_write(directory, name):
+    """Publish a complete private file, leaving the previous version on failure."""
+    temp = uuid.uuid4().hex
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            yield file
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, name, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temp, dir_fd=directory)
 
 
 def plugin_root() -> Path:

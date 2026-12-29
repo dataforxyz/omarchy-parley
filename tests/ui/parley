@@ -24,14 +24,14 @@ def event(kind, **kw):
     return dict(v=1, t=time.time(), type=kind, **kw)
 
 
-def engine_info(name, label, provider, rate):
+def engine_info(name, label, provider, rate, captions):
     installed = (home / "installed").exists()
     available = "not-set-up" if not provider and not installed else None
     key = "missing" if scene == "first" and not (home / "saved").exists() else "set"
     langs = "es en fr de it pt ar ja zh hi he ru".split()
     return dict(id=name, label=label, available=available, modes=["translate", "transcribe"],
-                source_modes=["transcribe"] if scene == "auto" else ["translate", "transcribe"],
-                cost_per_hour={"translate": rate, "transcribe": rate}, provider=provider,
+                source_modes=["transcribe"] if name.endswith("-live") else ["translate", "transcribe"],
+                cost_per_hour={"translate": rate, "transcribe": captions}, provider=provider,
                 key=key if provider else None, leaves_computer=bool(provider),
                 rate=24000, notes=[], sources=["auto", *langs], targets=langs)
 
@@ -123,10 +123,10 @@ if args[0] == "settings":
         data.write_text(json.dumps(settings))
     emit(settings)
 elif args[0] == "engines":
-    emit([engine_info("openai-live", "OpenAI Live", "openai", 2.04),
-          engine_info("openai-phrases", "OpenAI Phrases", "openai", .285),
-          engine_info("google-live", "Google Live", "google", 2.205),
-          engine_info("local", "Local · Whisper Small", None, None)])
+    emit([engine_info("openai-live", "OpenAI Live", "openai", 2.04, 1.02),
+          engine_info("openai-phrases", "OpenAI Phrases", "openai", .285, .27),
+          engine_info("google-live", "Google Live", "google", 2.205, .3825),
+          engine_info("local", "Local · Whisper Small", None, None, None)])
 elif args[0] == "key":
     if args[1] == "set":
         if sys.stdin.read().strip() != "test-only":
@@ -135,11 +135,12 @@ elif args[0] == "key":
     emit(dict(provider=args[2], key="set"))
 elif args[0] == "setup":
     model = home / ("installed" if args[1] == "local" else "voices")
+    size = 1029513862 if args[1] == "local" else 49482725
     if "--status" in args:
-        emit(dict(ready=model.exists(), bytes=800000000, models="", runtime=""))
+        emit(dict(ready=model.exists(), bytes=size, models="", runtime=""))
     else:
         for i in range(10):
-            emit(dict(type="progress", downloaded=i*80000000, bytes=800000000, file="sample"))
+            emit(dict(type="progress", downloaded=i*size//10, bytes=size, file="sample"))
             time.sleep(.06)
         if "--remove" in args:
             model.unlink(missing_ok=True)

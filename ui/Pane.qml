@@ -1,30 +1,29 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
 import "Data.js" as Data
 
 Item {
   id: pane
-  required property var service
-  required property var stream
-  required property string title
-  required property string language
-  required property var book
-  readonly property bool speakers: book.labels
-  signal rename(var control, int number)
-  required property bool archive
-  required property bool both
-  required property string waiting
-  signal hideRequested()
-  signal zoom(int steps)
-
+  required property var reader
+  required property bool original
+  readonly property var service: reader.service
+  readonly property var book: reader.book
+  readonly property var stream: original ? book.source : book.target
   readonly property var tr: service.strings
+  readonly property string title: tr.t(original ? "original" : "translation")
+  readonly property string language: reader.desk.language(!original ? reader.config.target :
+      reader.desk.automatic(reader.config) ? "auto" : reader.config.source)
+  readonly property bool speakers: book.labels
+  readonly property bool archive: reader.archive
+  readonly property bool both: reader.both
   readonly property int size: service.settings.textSize
   readonly property bool shortPane: height < Style.space(110)
   readonly property real margin: shortPane || width < Style.space(320) ? Style.space(10) : Style.space(20)
   readonly property bool narrow: width < Style.space(290)
-  readonly property color accent: Commons.Color.accent
+  readonly property color accent: reader.desk.accent
   readonly property color ink: Commons.Color.foreground
   property bool following: !archive
 
@@ -181,7 +180,7 @@ Item {
     }
     Label {
       text: pane.stream.truncated ? pane.tr.t("recent") : pane.language
-      opacity: 0.72
+      opacity: 0.9
       leftPadding: Style.space(4)
       Layout.fillWidth: true
       Layout.minimumWidth: 0
@@ -212,7 +211,7 @@ Item {
         iconText: "󰅖"
         hint: pane.tr.t("hide").arg(pane.title)
         visible: pane.both
-        onClicked: pane.hideRequested()
+        onClicked: pane.service.change(pane.original ? {showSource: false} : {showTarget: false})
       }
     }
   }
@@ -228,6 +227,12 @@ Item {
     model: pane.stream
     clip: true
     interactive: false
+    Controls.ScrollBar.vertical: ScrollHandle {
+      onPressedChanged: {
+        if (pressed) pane.following = false
+        else if (list.atYEnd && !pane.selected) pane.end()
+      }
+    }
     cacheBuffer: 256
     boundsBehavior: Flickable.StopAtBounds
     onWidthChanged: Qt.callLater(pane.stick)
@@ -258,7 +263,7 @@ Item {
         font.bold: true
         font.pixelSize: Style.font.bodySmall
         color: paragraph.track === "me" ? pane.accent : pane.ink
-        opacity: paragraph.track === "me" ? 1 : 0.76
+        opacity: paragraph.track === "me" ? 1 : 0.9
       }
       Loader {
         active: paragraph.number > 0
@@ -276,7 +281,7 @@ Item {
           foreground: pane.accent
           activeFocusOnTab: paragraph.y + parent.y >= list.contentY &&
               paragraph.y + parent.y + height <= list.contentY + list.height
-          onClicked: pane.rename(this, paragraph.number)
+          onClicked: pane.reader.desk.rename(paragraph.number)
         }
       }
       TextEdit {
@@ -329,8 +334,9 @@ Item {
     width: parent.width - pane.margin * 2
     horizontalAlignment: Text.AlignHCenter
     visible: !pane.stream.count
-    text: pane.waiting
-    opacity: 0.67
+    text: pane.tr.t(pane.archive ? "emptyArchive" : pane.service.busy ? (pane.original ? "waitingAudio" : "waitingTranslation") :
+        pane.original ? "emptySource" : "emptyTarget")
+    opacity: 0.9
     font.pixelSize: Style.font.subtitle
     wrapMode: Text.Wrap
     maximumLineCount: 2
@@ -356,7 +362,7 @@ Item {
     onWheel: event => {
       const delta = event.pixelDelta.y * Style.touchpadScrollFactor || event.angleDelta.y / 120 * pane.size * 3
       if (!delta) return
-      if (event.modifiers & Qt.ControlModifier) pane.zoom(Math.sign(delta))
+      if (event.modifiers & Qt.ControlModifier) pane.reader.zoom(Math.sign(delta))
       else pane.scroll(-delta)
       if (pressed) pane.hit(mouseX, mouseY, false, false)
     }
@@ -392,40 +398,5 @@ Item {
     }
     property bool focusReasonForRing: false
     onActiveFocusChanged: focusReasonForRing = activeFocus && !pressed
-  }
-
-  // Drive the scrollbar from the viewport, never the other way around when
-  // rows arrive. This keeps the reading position fixed when the thumb shrinks.
-  MouseArea {
-    id: rail
-    z: 2
-    anchors.top: list.top
-    anchors.bottom: list.bottom
-    anchors.right: parent.right
-    width: Style.space(12)
-    visible: list.contentHeight > list.height
-    hoverEnabled: true
-    property real offset: 0
-    function seek(y) {
-      const fraction = Math.max(0, Math.min(1, (y - offset) / Math.max(1, height - thumb.height)))
-      pane.following = false
-      if (fraction === 1) pane.end()
-      else if (fraction === 0) list.positionViewAtBeginning()
-      else list.contentY = list.originY + fraction * (list.contentHeight - list.height)
-    }
-    onPressed: mouse => {
-      offset = mouse.y >= thumb.y && mouse.y <= thumb.y + thumb.height ? mouse.y - thumb.y : thumb.height / 2
-      seek(mouse.y)
-    }
-    onPositionChanged: mouse => { if (pressed) seek(mouse.y) }
-    Rectangle {
-      id: thumb
-      anchors.horizontalCenter: parent.horizontalCenter
-      width: rail.containsMouse || rail.pressed ? Style.space(6) : Style.space(3)
-      height: Math.min(rail.height, Math.max(Style.space(20), list.visibleArea.heightRatio * rail.height))
-      y: Math.max(0, Math.min(rail.height - height, list.visibleArea.yPosition / Math.max(0.0001, 1 - list.visibleArea.heightRatio) * (rail.height - height)))
-      color: rail.containsMouse || rail.pressed ? pane.accent : Util.alpha(pane.ink, 0.36)
-      radius: Style.cornerRadius
-    }
   }
 }

@@ -25,6 +25,14 @@ class Settings(PrivateHome, unittest.TestCase):
             with self.assertRaises(ValueError):
                 settings.update(changes)
 
+    def test_failed_write_preserves_only_the_previous_settings(self):
+        previous = settings.update({"engine": "local"})
+        with patch("parley.paths.os.fsync", side_effect=OSError("full disk")), self.assertRaises(OSError):
+            settings.update({"mic": True})
+        self.assertEqual(settings.load(), previous)
+        path = paths.settings_file()
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_repair_and_keep_unknown(self):
         path = paths.settings_file()
         path.parent.mkdir(parents=True)

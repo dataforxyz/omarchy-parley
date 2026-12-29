@@ -83,6 +83,14 @@ class SetupTests(unittest.TestCase):
         self.fetch.assert_not_called()
         self.assertFalse(paths.data_dir().exists())
 
+    def test_removal_does_not_quote_the_download_size(self):
+        self.run_cli("--yes")
+        args = self.parser.parse_args(["setup", "local", "--remove", "--yes"])
+        with contextlib.redirect_stderr(io.StringIO()) as stderr, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(args.func(args), 0)
+        self.assertIn("Remove Parley local\n", stderr.getvalue())
+        self.assertNotIn("MB", stderr.getvalue())
+
     def test_install_progress_permissions_and_idempotence(self):
         lines = self.run_cli("--yes")
         self.assertEqual(lines[-1], dict(type="done", ready=True))

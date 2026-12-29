@@ -4,7 +4,8 @@
   "name": "Parley",
   "version": "0.1.0",
   "author": "dataforxyz",
-  "description": "Live captions and translation for computer audio and your microphone",
+  "license": "MIT",
+  "description": "Read live captions and translations for calls and videos. Use a local model, OpenAI or Google.",
   "kinds": ["service", "panel", "bar-widget"],
   "keepLoaded": true,
   "entryPoints": {

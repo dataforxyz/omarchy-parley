@@ -1,93 +1,32 @@
 # Who spoke when
 
-Get everyone's consent before recording. Audio saving is off by default.
-`bin/parley settings set saveAudio=true` enables it from the next session.
-Each recorded track uses about 115 MB per hour of audio. Change the setting
-back to `false` to stop saving future calls. Deleting a session also deletes
-its recordings and speaker labels.
+1. Get everyone’s consent. In Setup, turn on **Save audio** before starting a call. Each track uses about 115 MB per hour. Turn it off again for future calls if you only need one recording.
+2. Stop listening and open the saved session in **History**. Select **Identify speakers** and confirm the one-time download of about 50 MB.
+3. Leave the number of speakers on **Auto**, or enter how many people you hear on computer audio (1–32). Select **Identify**. Click a speaker label to name that person. Clear the field to restore the numbered label.
 
-Speaker analysis runs on this computer, after the call. It needs no key, GPU or
-[local caption engine](local.md). The live caption engine you choose still
-determines whether call audio goes to a provider.
+Analysis runs locally, even if you used a cloud engine for live captions. It requires no key, GPU or [local caption engine](local.md). Your microphone has its own label. People sharing that mic also share a label.
 
-## Use it
+## Accuracy and privacy
 
-Run `bin/parley setup speakers` once. On Linux CPython 3.14 the download is
-49.5 MB on x86_64 or 51.9 MB on aarch64. Installed size was about 81 MiB on
-x86_64. Setup checks [pinned sizes and SHA-256 hashes](../engine/parley/local_artifacts.py)
-and reuses verified downloads if you rerun it. Use `--status` for offline JSON
-status or `--remove` to remove just this runtime and its models. Both live in
-their own `speakers-v1` directories under Parley's XDG data directory.
+Parley groups similar voices within one recording. Short exchanges, overlapping speech, background noise and caption delays can cause mistakes or leave a line unlabeled. Check the labels before relying on them. Native ARM performance is unverified.
 
-Use `bin/parley sessions list` to find a completed session and replace `ID` below.
+Voice embeddings stay in memory. Only timings, labels and names are saved in the session’s private `speakers.json`. Rerunning can change the numbers. Names carry over only when speaking times still match closely. Cancelling leaves previous results intact. Deleting the session removes the recording and labels.
+
+## Terminal commands
+
+From the plugin directory, use `bin/parley sessions list` to find a completed session. Replace `ID` below with its ID.
 
 ```sh
+bin/parley setup speakers
 bin/parley speakers ID
 bin/parley speakers ID --name 1
 bin/parley speakers ID --show --json
 bin/parley speakers ID --count 3
 ```
 
-- The first command finds speakers automatically and prints their turns.
-  Enter a name on stdin for the second command, or an empty line to clear it.
-  Inline names such as `--name 1=Host` also work and may enter shell history.
-- `--show` reads the saved result and exits 3 if there is none. Viewing and
-  renaming work even after removing the models.
-- Use `--count N` when you know the number of people on computer audio (1–32).
-  The microphone gets one separate number since it normally belongs to the
-  caller. People sharing that mic will share a label. Speaker numbers can
-  change on rerun. Names carry over only when old and new speaking times
-  match closely in both directions on the same track.
+Enter a name on stdin when prompted. An empty line clears it. Inline names can enter shell history. The `--show` command exits with status 3 if no result exists.
 
-The session's private `speakers.json` holds turns, segment assignments and
-names. Voice embeddings stay in memory and disappear when analysis ends.
-Cancellation and errors leave the previous result intact. A WAV header that
-understates the length after a crash is recoverable. Missing files, invalid
-formats, partial samples and lengths beyond the file end stop analysis.
-Damage to valid-looking samples may go undetected.
-
-## How labels are assigned
-
-A low-priority worker runs one inference thread. It reads eight-second windows
-with up to a second of context on each side. It skips sparse gaps where the
-filesystem reports them and splits turns at digital silence of 300 ms or more.
-It groups similar voices by comparing each turn to up to 32 running averages.
-Only timing and label metadata grow with the call.
-
-Phrase captions use speech times directly. For streaming captions, Parley fits
-a delay of 0.2–6 seconds to speech and pause boundaries, separately for each
-engine, track and side of the translation. A speaker must dominate the
-interval and agree across plausible delays with timing jitter. Unclear
-segments stay unlabeled. Rapid exchanges, variable network delays, similar
-voices and noisy or overlapping speech can still cause mistakes.
-
-## Measurement
-
-We mixed 13 turns by three readers from [LibriSpeech dev-clean](https://www.openslr.org/12/)
-(CC BY 4.0) into a 41.3-second call, including three 0.8-second turns and
-2.6 seconds of two voices together. This was also the development sample.
-The reference used clip boundaries, including natural pauses. We scored
-10 ms frames including overlaps, with no boundary tolerance, after the best
-one-to-one speaker mapping.
-
-| Run | Wall time | Peak child RSS | Diarization error | Exact voices on short turns | Exact voices in overlap |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Automatic, found 3 | 3.20 s | 179 MiB | 4.27% | 94.17% | 91.15% |
-| `--count 3` | 3.07 s | 189 MiB | 4.27% | 94.17% | 91.15% |
-| Automatic, call at end of a 3-hour sparse WAV | 3.03 s | 181 MiB | 4.40% | 90.83% | 92.31% |
-
-The first run missed 1.35 seconds, added 0.04 and confused 0.25 out of
-38.40 reference speaker-seconds. Simulated captions arrived 1.7 seconds
-late for source and 3.1 seconds late for target, with ±0.12 seconds of
-jitter. All runs assigned 20 of 26 correctly and left six unlabeled.
-Actual provider timing and three hours of continuous speech remain untested.
-
-The test CPU was a Ryzen 5 PRO 5650U. One-minute load went from 2.26 to 2.06
-with zero ten-second CPU and memory pressure at both checks. All Linux wheels
-for stock CPython 3.12–3.14 were downloaded and hash-checked for both
-architectures. Under aarch64 emulation CPython 3.14 loaded the runtime but
-an eight-second inference exceeded 100 seconds. **Native ARM performance and
-accuracy remain unverified.**
+Setup verifies [pinned sizes and hashes](../engine/parley/local_artifacts.py) and installs into `parley/runtime/speakers-v1` and `parley/models/speakers-v1` in the XDG data directory. Run `bin/parley setup speakers --status` to check offline or `bin/parley setup speakers --remove` to remove the runtime and models. You can still view and rename saved labels.
 
 ## Models and licenses
 

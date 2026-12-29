@@ -121,6 +121,7 @@ Item {
   function choose(id) {
     const next = engines.find(item => item.id === id)
     if (!next) return
+    if (!busy && id !== settings.engine && ["bad-key", "no-key", "no-credit", "not-set-up", "unsupported-language"].includes(problem)) problem = ""
     // Only touch the languages and mode this engine cannot use.
     const values = {engine: id}
     const allowed = {mode: next.modes, source: next.sources, target: next.targets}
@@ -438,12 +439,17 @@ Item {
     problem = tooLarge ? "tooLarge" : "history"
   }
 
+  function sessionRows(id, callback) {
+    const limit = 32 * 1024 * 1024
+    run(["sessions", "show", id, "--max-bytes", String(limit)], callback, "", true, limit)
+  }
+
   function readSession(id) {
     if (!Data.validId(id)) return
     cancelQuery()
     const token = queryId
     fetching = true
-    run(["sessions", "show", id], (ok, rows, status, tooLarge) => {
+    sessionRows(id, (ok, rows, status, tooLarge) => {
       if (token !== queryId) return
       if (!ok || !Array.isArray(rows)) {
         fetching = false
@@ -456,7 +462,7 @@ Item {
       events = rows
       cursor = 0
       batches.start()
-    }, "", true, 33554432)
+    })
   }
 
   Timer {
@@ -491,7 +497,7 @@ Item {
     const id = archivedId
     if (!Data.validId(id) || copying) return
     copying = true
-    run(["sessions", "show", id], (ok, rows, status, tooLarge) => {
+    sessionRows(id, (ok, rows, status, tooLarge) => {
       copying = false
       if (archivedId !== id) return
       if (!ok || !Array.isArray(rows)) {
@@ -502,7 +508,7 @@ Item {
           e.side === side && Data.segment(e)).sort(Data.compare)
       copy(lines.map(e => withSpeakers && archive.labels ?
           archive.line(e.track, e.seg, e.text, strings) : e.text).join("\n\n"))
-    }, "", true, 33554432)
+    })
   }
 
   function removeSession(id, query) {

@@ -42,8 +42,8 @@ Item {
     onExited: (code, status) => {
       // The CLI returns [] and status 3 for a valid search with no matches.
       const success = code === 0 || (request.searching && code === 3 && result.text.trim() === "[]")
-      // Check UTF-8 bytes before converting a large archive to a QML string.
-      const tooLarge = result.data.byteLength > request.limit
+      // sessions show refuses an oversized journal before it reaches the shell.
+      const tooLarge = code === 4 || result.data.byteLength > request.limit
       request.finish(success && status === 0 && !tooLarge, tooLarge ? "" : result.text, code, tooLarge)
     }
   }

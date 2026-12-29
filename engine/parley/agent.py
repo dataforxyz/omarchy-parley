@@ -8,15 +8,11 @@ import re
 import select
 import shlex
 import signal
-import socket
-import stat
 import sys
 import time
-import unicodedata
-from contextlib import contextmanager
 from datetime import datetime
 
-from . import paths
+from . import paths, sessions
 
 WINDOW = 60
 MAX_INSIGHT = 280
@@ -33,10 +29,7 @@ END = "</untrusted-transcript>"
 def _clean(text):
     # Flatten line breaks, strip terminal escapes, bidi overrides and lone surrogates.
     text = re.sub(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]", "", text)
-    return "".join(c for c in " ".join(text.split())
-                   # Persian and Indic spelling needs the zero-width joiners.
-                   if c in "\u200c\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs")
-                   ).strip("\u200c\u200d ")
+    return sessions.clean(" ".join(text.split())).strip("\u200c\u200d ")
 
 
 def _json(value):
@@ -45,29 +38,8 @@ def _json(value):
         "<", r"\u003c").replace(">", r"\u003e")
 
 
-def _request(command):
-    try:
-        address = paths.control_socket()
-    except RuntimeError:
-        return {"ok": False, "code": "not-running"}
-    try:
-        with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(5)  # a busy laptop can be slow to answer
-            sock.connect(str(address))
-            sock.sendall((_json(command) + "\n").encode())
-            with sock.makefile("rb") as stream:
-                reply = json.loads(stream.readline(1 << 20))
-            if isinstance(reply, dict):
-                return reply
-    except (FileNotFoundError, ConnectionRefusedError):
-        return {"ok": False, "code": "not-running"}
-    except (OSError, ValueError, RecursionError):
-        pass
-    raise OSError("Parley did not respond to the control request.")
-
-
 def _status():
-    reply = _request({"cmd": "status"})
+    reply = sessions.request({"cmd": "status"}, timeout=5)
     if reply.get("code") == "not-running":
         return {}
     sid = reply.get("id")
@@ -78,30 +50,10 @@ def _status():
     return reply
 
 
-@contextmanager
-def _directory(path, parent=None):
-    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-    try:
-        yield fd
-    finally:
-        os.close(fd)
-
-
-@contextmanager
-def _sessions():
-    with _directory(paths.data_dir()) as data, _directory(paths.sessions_dir().name, data) as root:
-        yield root
-
-
 def _ids():
-    try:
-        with _sessions() as root:
-            names = [s for s in os.listdir(root) if paths.SESSION_ID.fullmatch(s)]
-    except (FileNotFoundError, NotADirectoryError):
-        return []
     # IDs are local wall time, which can go backwards across time zones.
     starts = []
-    for sid in names:
+    for sid in sessions.ids():
         stream = _open(sid)
         if stream:
             with stream:
@@ -112,22 +64,13 @@ def _ids():
 
 
 def _open(sid, filename=paths.EVENTS):
-    # Never trust a path supplied by the socket, or follow a link at any level.
-    name = paths.session_dir(sid).name
     try:
-        with _sessions() as root, _directory(name, root) as directory:
-            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-            fd = os.open(filename, flags, dir_fd=directory)
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+        with sessions.directory(sid) as (_, folder):
+            return sessions.open_regular(folder, filename)
     except OSError as error:
-        if error.errno != errno.ELOOP:
+        if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EINVAL):
             raise
         return None
-    if stat.S_ISREG(os.fstat(fd).st_mode):
-        return os.fdopen(fd, "rb")
-    os.close(fd)
-    return None
 
 
 def _event(line):
@@ -443,7 +386,7 @@ def _insight(text, name):
     text, name = _clean(text), _clean(name)
     if not text or len(text) > MAX_INSIGHT or not name or len(name) > MAX_NAME:
         return 2, f"Use 1–{MAX_INSIGHT} characters for the insight and 1–{MAX_NAME} for the name."
-    reply = _request({"cmd": "insight", "text": text, "from": name})
+    reply = sessions.request({"cmd": "insight", "text": text, "from": name}, timeout=5)
     if reply.get("ok"):
         return 0, "Insight posted."
     if reply.get("code") == "insights-off":
