@@ -57,8 +57,10 @@ class Cli(PrivateHome, unittest.TestCase):
         self.assertNotIn(secret.encode(), result.stdout + result.stderr)
 
     def test_closed_output(self):
-        self.cli("sh", "-c", 'exec "$@" >&-', "sh", CLI, "settings", "set", "textSize=23")
-        self.cli("sh", "-c", 'exec "$@" >&-', "sh", CLI, "stop", code=3)
+        closed = ("sh", "-c", 'exec "$@" >&-', "sh", CLI)
+        self.cli(*closed, "settings", "set", "textSize=23")
+        self.cli(*closed, "stop", code=3)
+        self.cli(*closed, "follow")
         reader, writer = os.pipe()
         os.close(reader)
         with os.fdopen(writer, "wb") as pipe:

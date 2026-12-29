@@ -337,8 +337,14 @@ Item {
     width: parent.width - pane.margin * 2
     horizontalAlignment: Text.AlignHCenter
     visible: !pane.stream.count
-    text: pane.tr.t(pane.archive ? "emptyArchive" : pane.service.busy ? (pane.original ? "waitingAudio" : "waitingTranslation") :
-        pane.original ? "emptySource" : "emptyTarget")
+    text: {
+      if (pane.archive) return pane.tr.t("emptyArchive")
+      const phase = pane.service.phase
+      if (pane.both && !pane.original) return pane.tr.t(phase === "listening" ? "waitingTranslation" : "emptyTarget")
+      if (pane.service.starting || phase === "starting") return pane.tr.t("startingAudio")
+      if (!pane.service.busy) return pane.tr.t("emptySource")
+      return pane.tr.t(phase === "listening" ? "waitingAudio" : "state." + phase)
+    }
     opacity: 0.9
     font.pixelSize: Style.font.subtitle
     wrapMode: Text.Wrap

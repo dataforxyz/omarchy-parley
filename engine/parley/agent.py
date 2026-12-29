@@ -296,6 +296,8 @@ def _replay(stream, speakers, query="", live=False):
 
 
 def _follow(args):
+    if sys.stdout is None:
+        return 0
     # Non-interactive shells can start background jobs with SIGINT ignored.
     previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:

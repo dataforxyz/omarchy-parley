@@ -310,9 +310,11 @@ class Window(unittest.TestCase):
             d.wait(lambda: {"args": ["engine"]} in d.calls())
             with self.subTest("no optimistic sign while waiting"):
                 self.assertFalse(d.state()["recording"])
+                self.assertIn("Getting ready… Please wait.", d.probe("labels"))
             prefs.write_text(json.dumps({"saveAudio": False}))
             hold.unlink()
             state = d.until(lambda s: s["phase"] == "listening")
+            self.assertIn("You can start your call or play a video now.", d.probe("labels"))
             self.assertFalse(state["recording"])
             self.assertFalse(state["settings"]["saveAudio"])
             self.assertEqual(0, state["count"])
