@@ -31,7 +31,7 @@ class GoogleLive:
         # Transcribe: (3600 * 25 * $2.50 + 60 * 175 text tokens * $15) / 1e6.
         cost_per_hour={"transcribe": 0.3825, "translate": 2.205},
         leaves_computer=True, sources=SOURCES, targets=TARGETS, provider="google", rate=16000,
-        source_modes=("transcribe",),
+        source_modes=("transcribe",), reports_sent=True,
         notes=("Google generates translated speech that Parley discards.",
                "Translation detects the input language automatically. Hints apply to transcription.",
                "Paid tier estimate. Actual cost depends on output length.",
@@ -74,6 +74,7 @@ class GoogleLive:
                 await socket.send_json({"realtimeInput": {"audio": {
                     "data": base64.b64encode(chunk).decode(), "mimeType": "audio/pcm;rate=16000",
                 }}})
+                out.sent(len(chunk) / (2 * self.info.rate))
             await socket.send_json({"realtimeInput": {"audioStreamEnd": True}})
 
         turn = 1

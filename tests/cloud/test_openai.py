@@ -10,7 +10,7 @@ from email.policy import default
 
 from fake import SOURCE, TARGET
 from support import Output, chunks, run
-from parley.engines.base import EngineError
+from parley.engines.base import Chunk, EngineError
 from parley.engines.openai_live import ENGINE as LIVE
 from parley.engines.openai_phrases import ENGINE as PHRASES
 
@@ -56,6 +56,8 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
 
         out = await run(LIVE, handler)
         self.assertTrue(out.started.is_set())
+        self.assertTrue(LIVE.info.reports_sent)
+        self.assertAlmostEqual(out.seconds, 2.2)
         self.assertEqual(out.transcript("source"), "Hola")
         self.assertEqual(out.transcript("target"), "Hello!")
 
@@ -81,6 +83,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await peer.receive())
 
         out = await run(LIVE, handler, "transcribe", "es")
+        self.assertAlmostEqual(out.seconds, 0.2)
         self.assertEqual(out.transcript("source"), "Una. Dos.")
         self.assertFalse(out.transcript("target"))
 
@@ -129,7 +132,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             disconnected.set()
 
         async def audio():
-            yield bytes(4800)
+            yield Chunk(bytes(4800), 1700000000)
             await asyncio.Event().wait()
 
         task = asyncio.create_task(run(LIVE, handler, audio=audio()))
@@ -184,7 +187,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         ready = asyncio.Event()
 
         async def audio():
-            yield bytes(3200)
+            yield Chunk(bytes(3200), 1700000000)
             await asyncio.wait_for(ready.wait(), 30)
 
         async def handler(peer):
@@ -292,8 +295,10 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
                     await peer.receive()
                     peer.send({"type": "session.updated"})
                     await peer.receive()
-                    event = await peer.receive()
-                    self.assertIn(event["type"], ("session.close", "input_audio_buffer.commit"))
+                    if mode == "translate":
+                        await self.closing(peer)
+                    else:
+                        self.assertEqual((await peer.receive())["type"], "input_audio_buffer.commit")
                     if clean:
                         peer.frame(8)
                         await peer.read_frame()
@@ -317,7 +322,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             await peer.receive()
 
         async def audio():
-            yield bytes(4800)
+            yield Chunk(bytes(4800), 1700000000)
             await out.handed_over.wait()
 
         await run(LIVE, handler, audio=audio(), out=out)
@@ -344,8 +349,8 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         from parley.vad import phrases
 
         async def silent():
-            for _ in range(300):
-                yield bytes(3200)
+            for i in range(300):
+                yield Chunk(bytes(3200), 1700000000 + i / 10)
 
         async def handler(peer):
             self.fail("Silence must not be uploaded")
@@ -390,3 +395,94 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
                 await run(PHRASES, handler, "transcribe", audio=chunks(1, 16000), out=out)
             self.assertEqual(len(calls), 1)
             self.assertEqual([code for code, _ in out.warnings], ["missed"])
+
+    async def test_revision_before_ack_survives_drop(self):
+        out = Output()
+        before_drop = []
+        boundary = asyncio.Event()
+
+        async def vad(audio, rate, **options):
+            async for _ in audio:
+                await boundary.wait()
+                yield None
+
+        async def handler(peer):
+            peer.upgrade()
+            await peer.receive()
+            peer.send({"type": "session.updated"})
+            await peer.receive()
+            prefix = "conversation.item.input_audio_transcription."
+            peer.send({"type": prefix + "delta", "item_id": "a", "delta": "We can deliver"})
+            peer.frame(9)
+            self.assertEqual(await peer.read_frame(), (10, b""))
+            boundary.set()
+            await peer.receive()
+            peer.send({"type": prefix + "completed", "item_id": "a", "transcript": "We can't deliver"})
+            # A pong proves the client processed the revision before disconnect.
+            peer.frame(9)
+            self.assertEqual(await peer.read_frame(), (10, b""))
+            before_drop.extend(out.turns)
+
+        with self.assertRaises(EngineError):
+            await run(LIVE, handler, "transcribe", audio=chunks(1), out=out, vad=vad)
+        self.assertEqual([t[2] for t in before_drop], ["We can deliver", "We can't deliver"])
+        self.assertEqual(out.transcript("source"), "We can't deliver")
+
+    async def test_all_held_finals_survive_provider_error(self):
+        out = Output()
+
+        async def handler(peer):
+            peer.upgrade()
+            await peer.receive()
+            peer.send({"type": "session.updated"})
+            prefix = "conversation.item.input_audio_transcription."
+            for item in "abcde":
+                await peer.receive()
+                peer.send({"type": prefix + "delta", "item_id": item, "delta": "draft"})
+                await peer.receive()
+                if item in "abc":
+                    peer.send({"type": "input_audio_buffer.committed", "item_id": item})
+            for item in "ecdb":
+                peer.send({"type": prefix + "completed", "item_id": item, "transcript": item.upper()})
+            peer.send({"type": "error", "error": {"code": "insufficient_quota"}})
+            await peer.receive()
+
+        with self.assertRaises(EngineError) as result:
+            await run(LIVE, handler, "transcribe", audio=chunks(5), out=out)
+        self.assertEqual(result.exception.code, "no-credit")
+        self.assertEqual(out.transcript("source"), "B C D E")
+
+    async def test_capture_times_reach_vad_and_short_phrases_use_last_language(self):
+        for engine in (LIVE, PHRASES):
+            rate = engine.info.rate
+            first = asyncio.Event()
+            heard = []
+            uploads = []
+
+            class Listener(Output):
+                def phrase(self, *args):
+                    super().phrase(*args)
+                    first.set()
+
+            async def audio():
+                yield Chunk(bytes(rate // 5), 1700000000.0)
+                if engine is PHRASES:
+                    await first.wait()
+                yield Chunk(bytes(rate // 5), 1700000002.0)
+
+            async def vad(audio, rate, **options):
+                from types import SimpleNamespace
+                async for chunk in audio:
+                    heard.append(chunk.t)
+                    yield SimpleNamespace(pcm=chunk, start=chunk.t, end=chunk.t + 0.1)
+
+            async def handler(peer):
+                uploads.append(b'name="languages[]"\r\n\r\nes' in peer.body)
+                peer.reply(200, {"text": "Sí", "languages": [{"code": "es"}]})
+
+            out = await run(engine, handler if engine is PHRASES else None, "transcribe",
+                            audio=audio(), out=Listener(), vad=vad)
+            self.assertEqual(heard, [1700000000.0, 1700000002.0])
+            if engine is PHRASES:
+                self.assertEqual(uploads, [False, True])
+                self.assertEqual([p[0] for p in out.phrases], heard)

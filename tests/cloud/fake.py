@@ -226,12 +226,20 @@ class FakeCloud:
         assert (await peer.receive())["type"] == "session.update"
         peer.send({"type": "session.updated"})
         elapsed = sent = self.elapsed if self.session_limit else 0
+        quiet = 0
         turn, transcript = 1, ""
         prefix = "conversation.item.input_audio_transcription."
         while event := await peer.receive():
             kind = event["type"]
             if kind.endswith(".append"):
-                elapsed += len(base64.b64decode(event["audio"])) / 48000
+                pcm = base64.b64decode(event["audio"])
+                # Count internal pauses, but don't advance the fixture through
+                # the translation client's trailing two seconds of padding.
+                if translate and not any(pcm):
+                    quiet += len(pcm)
+                    continue
+                elapsed += (quiet + len(pcm)) / 48000
+                quiet = 0
                 if self.session_limit:
                     self.elapsed = elapsed
                 end = max(sent, elapsed - 0.6)
