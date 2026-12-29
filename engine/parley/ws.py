@@ -215,20 +215,21 @@ class SessionLimit:
         self.timer = self.cutoff = None
         self.expired = self.loop.create_future()
         self.ending = False
+        self.notified = False
         self.shorten(seconds)
 
     def shorten(self, seconds, *, notice=False):
         if self.expired.done():
             return
         end = self.loop.time() + seconds
-        cutoff = end - min(0.2, seconds / 10)
-        if not self.cutoff or cutoff < self.cutoff.when():
+        if not self.cutoff or end < self.cutoff.when():
             if self.cutoff:
                 self.cutoff.cancel()
                 self.timer.cancel()
-            self.cutoff = self.loop.call_at(cutoff, self.expired.set_result, None)
+            self.cutoff = self.loop.call_at(end, self.expired.set_result, None)
             self.timer = self.loop.call_at(end - min(15, seconds / 2), self.request)
         if notice:
+            self.notified = True
             self.request()
 
     def request(self):
@@ -257,7 +258,8 @@ async def stream(url, headers, setup, send, receive, *, out, seconds, drain=6.5,
                 raise http.api_error(400, event["error"])
             if receive(event, limit):
                 return
-        if require_end or not sender.done():
+        # A clean WebSocket close during goAway can still truncate the drain.
+        if require_end or limit.notified or not sender.done():
             raise EngineError("network", "Stream ended early")
         sender.result()
 
@@ -282,7 +284,7 @@ async def stream(url, headers, setup, send, receive, *, out, seconds, drain=6.5,
                                      return_when=asyncio.FIRST_COMPLETED)
         if reader in done:
             reader.result()
-        elif require_end:
+        elif require_end or limit.expired in done:
             raise EngineError("network", "Final captions timed out")
     except HandshakeError as exc:
         raise http.api_error(exc.status, exc.body) from None

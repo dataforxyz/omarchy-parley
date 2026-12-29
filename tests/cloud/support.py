@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fake import FakeCloud
-from parley.engines.base import EngineConfig
+from parley.engines.base import Chunk, EngineConfig
 
 
 class Output:
@@ -49,7 +49,7 @@ class Output:
 async def chunks(count=2, rate=24000):
     for i in range(count):
         await asyncio.sleep(0)
-        yield bytes([i % 256]) * (rate // 5)
+        yield Chunk(bytes([i % 256]) * (rate // 5), 1700000000 + i / 10)
 
 
 async def turns(audio, rate, **options):

@@ -28,8 +28,18 @@ class Turns:
         self.pending = 0
         self.order = deque()
         self.text = {}
-        self.finals = {}
+        self.finals = set()
         self.shown = None
+
+    def _finish(self, item):
+        self.out.turn("source", item, self.text.pop(item), final=True)
+        self.finals.remove(item)
+
+    def flush(self):
+        # On disconnect, commit order where known, then order of first sight.
+        for item in (*self.order, *self.text):
+            if item in self.finals:
+                self._finish(item)
 
     def event(self, event):
         kind = event["type"]
@@ -39,17 +49,22 @@ class Turns:
             raise http.api_error(400, event["error"])
         elif kind == TRANSCRIPT + "delta":
             item = event["item_id"]
+            if item in self.finals:
+                return
             self.text[item] = self.text.get(item, "") + event["delta"]
         elif kind == TRANSCRIPT + "completed":
-            self.finals[event["item_id"]] = event["transcript"]
+            item = event["item_id"]
+            self.text[item] = event["transcript"]
+            self.finals.add(item)
+            # Correct the displayed words now, even if saving must wait.
+            if not self.order or self.order[0] != item:
+                self.out.turn("source", item, self.text[item])
         else:
             return
 
         # Completions can precede their acknowledgement or an earlier final.
         while self.order and self.order[0] in self.finals:
-            item = self.order.popleft()
-            self.out.turn("source", item, self.finals.pop(item), final=True)
-            self.text.pop(item, None)
+            self._finish(self.order.popleft())
             self.pending -= 1
             self.shown = None
 
@@ -62,12 +77,12 @@ class Turns:
         else:
             return
         partial = self.text.get(item)
-        if partial and self.shown != (item, partial):
+        if partial and item not in self.finals and self.shown != (item, partial):
             self.out.turn("source", item, partial)
             self.shown = (item, partial)
 
 
-async def transcribe(socket, audio, turns):
+async def transcribe(socket, audio, turns, append):
     from ..vad import phrases
 
     buffered = False
@@ -75,8 +90,7 @@ async def transcribe(socket, audio, turns):
     async def forward():
         nonlocal buffered
         async for chunk in audio:
-            await socket.send_json({"type": "input_audio_buffer.append",
-                                    "audio": base64.b64encode(chunk).decode()})
+            await append(chunk)
             buffered = True
             yield chunk
 
@@ -100,7 +114,7 @@ class OpenAILive:
         id="openai-live", label="OpenAI Live", modes=("transcribe", "translate"),
         cost_per_hour={"transcribe": 1.02, "translate": 2.04},
         leaves_computer=True, sources=("auto", *LANGUAGES), targets=TARGETS,
-        provider="openai", rate=24000, source_modes=("transcribe",),
+        provider="openai", rate=24000, source_modes=("transcribe",), reports_sent=True,
         notes=("Translation detects the input language automatically. Source hints apply to transcription.",
                "Translation estimate excludes any separate source transcription charge."),
     )
@@ -134,22 +148,26 @@ class OpenAILive:
 
         async def send(socket):
             nonlocal finishing
+            kind = "session.input_audio_buffer.append" if translate else "input_audio_buffer.append"
+
+            async def append(chunk):
+                await socket.send_json({"type": kind, "audio": base64.b64encode(chunk).decode()})
+                out.sent(len(chunk) / (2 * self.info.rate))
+
             async with asyncio.timeout(6):
                 await ready.wait()
             if translate:
                 async for chunk in audio:
-                    await socket.send_json({"type": "session.input_audio_buffer.append",
-                                            "audio": base64.b64encode(chunk).decode()})
+                    await append(chunk)
                 # The original lost its last word in most live runs without both the
                 # silence and the wait, although the translation was complete.
                 for _ in range(20):
-                    await socket.send_json({"type": "session.input_audio_buffer.append",
-                                            "audio": base64.b64encode(bytes(4800)).decode()})
+                    await append(bytes(4800))
                 await asyncio.sleep(0.6)
                 finishing = True
                 await socket.send_json({"type": "session.close"})
             else:
-                await transcribe(socket, audio, turns)
+                await transcribe(socket, audio, turns, append)
                 finishing = True
                 return turns.pending == 0
 
@@ -174,9 +192,12 @@ class OpenAILive:
                     raise EngineError("network", "Translation ended early")
                 return True
 
-        await ws.stream(http.endpoint("openai", path, websocket=True), headers,
-                        {"type": "session.update", "session": session}, send, receive,
-                        out=out, seconds=60 * 60)
+        try:
+            await ws.stream(http.endpoint("openai", path, websocket=True), headers,
+                            {"type": "session.update", "session": session}, send, receive,
+                            out=out, seconds=60 * 60)
+        finally:
+            turns.flush()
 
 
 ENGINE = OpenAILive()
