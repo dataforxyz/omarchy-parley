@@ -63,13 +63,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_dead_connection(self):
         async def handler(peer):
             peer.upgrade()
-            opcode, data = await peer.read_frame()
+            opcode, _ = await peer.read_frame()
             self.assertEqual(opcode, 9)
             peer.frame(10, b"not a matching pong")
-            self.assertEqual(await peer.reader.read(), b"")
+            peer.frame(1, b"after pong")
+            self.assertEqual(await peer.reader.read(1), b"")  # No second ping.
 
         async with FakeCloud(handler) as server:
-            socket = await ws.connect(server.ws, {}, ping_interval=0.02, ping_timeout=0.03)
+            socket = await ws.connect(server.ws, {}, ping_interval=0.02, ping_timeout=1)
+            # Prove the reader handled the wrong pong before the heartbeat expires.
+            self.assertEqual(await asyncio.wait_for(anext(socket), 30), "after pong")
             with self.assertRaises(EOFError):
                 await asyncio.wait_for(anext(socket), 30)
 
