@@ -17,7 +17,7 @@ def wav_file(pcm, rate):
     return buf.getvalue()
 
 
-async def translate(headers, source, target):
+async def translate(headers, source, target, timeout):
     # The target is allowlisted. Speech is never interpolated into instructions.
     response = await http.post(http.endpoint("openai", "/v1/chat/completions"), headers, {
         "model": "gpt-6-luna", "reasoning_effort": "none", "store": False,
@@ -31,25 +31,33 @@ async def translate(headers, source, target):
             )},
             {"role": "user", "content": source},
         ],
-    })
-    return response["choices"][0]["message"]["content"].strip()
+    }, timeout=timeout)
+    text = response["choices"][0]["message"]["content"].strip()
+    if not text:
+        raise EngineError("engine-refused", "Empty translation")
+    return text
 
 
-async def process(config, headers, phrase, rate):
+async def process(config, headers, phrase, rate, out):
     source = lang = None
+    # Share the budget across transcription, translation and their retries.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 6.5
     try:
         fields = {"model": "gpt-transcribe"}
         if config.source != "auto":
             fields["languages[]"] = config.source
         result = await http.post(http.endpoint("openai", "/v1/audio/transcriptions"),
-                                 headers, fields, wav=wav_file(phrase.pcm, rate))
+                                 headers, fields, wav=wav_file(phrase.pcm, rate),
+                                 timeout=deadline - loop.time(),
+                                 on_upload=lambda: out.sent(len(phrase.pcm) / (2 * rate)))
         source = result["text"].strip()
         languages = result.get("languages")
         if languages:
             lang = languages[0]["code"]
         target = None
         if source and config.mode == "translate":
-            target = await translate(headers, source, config.target)
+            target = await translate(headers, source, config.target, deadline - loop.time())
         return source, target, lang, None
     except EngineError as error:
         return source, None, lang, error
@@ -64,7 +72,7 @@ class OpenAIPhrases:
         # output tokens each ($0.10 and $0.50 per million for GPT-6 Luna).
         cost_per_hour={"transcribe": 0.27, "translate": 0.285},
         leaves_computer=True, sources=("auto", *LANGUAGES), targets=LANGUAGES,
-        provider="openai", rate=16000,
+        provider="openai", rate=16000, reports_sent=True,
         notes=("Estimated for continuous speech. Translation cost varies with text length.",),
     )
 
@@ -83,6 +91,7 @@ class OpenAIPhrases:
         reading = None
         ended = False
         failures = 0
+        error = None
         try:
             async with asyncio.timeout(None) as deadline:
                 while pending or not ended:
@@ -101,7 +110,7 @@ class OpenAIPhrases:
                             ended = True
                             deadline.reschedule(asyncio.get_running_loop().time() + 7)
                         else:
-                            task = asyncio.create_task(process(config, headers, phrase, self.info.rate))
+                            task = asyncio.create_task(process(config, headers, phrase, self.info.rate, out))
                             pending.append((phrase, task))
                         reading = None
                     while pending and pending[0][1].done():
@@ -110,8 +119,12 @@ class OpenAIPhrases:
                         if source:
                             out.phrase(phrase.start, phrase.end, source, target, lang)
                         failures = failures + 1 if error else 0
-                        if error and (error.fatal or failures >= 3):
-                            raise error
+                        if error:
+                            out.warning("missed", "Translation missing" if source else "Phrase missing")
+                            if error.fatal or failures >= 3:
+                                raise error
+                if error:  # The last phrase was incomplete when audio ended.
+                    raise error
         except TimeoutError:
             raise EngineError("network", "Final phrases timed out") from None
         finally:

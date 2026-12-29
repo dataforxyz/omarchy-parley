@@ -2,10 +2,14 @@
 import asyncio
 import ipaddress
 import json
+import math
 import os
+import random
 import re
 import secrets
 import ssl
+import time
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 from .engines.base import EngineError
@@ -148,8 +152,25 @@ def multipart(fields, wav):
     return f"multipart/form-data; boundary={boundary}", body
 
 
-async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024):
-    """JSON or a WAV with form fields. Never replay a possibly billable request."""
+def retry_delay(headers):
+    for name, scale in (("retry-after-ms", 0.001), ("retry-after", 1)):
+        value = headers.get(name, "")
+        try:
+            delay = float(value) * scale
+            if math.isfinite(delay) and delay >= 0:
+                return delay
+        except ValueError:
+            pass
+    try:
+        return max(0, parsedate_to_datetime(headers["retry-after"]).timestamp() - time.time())
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return random.uniform(0.25, 0.5)
+
+
+async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024, on_upload=None):
+    """Retry once before sending or on explicit temporary refusal. Never replay
+    an upload of unknown outcome, e.g. if the connection drops after writing.
+    """
     url = urlsplit(url)
     if wav is None:
         mime, body = "application/json", json.dumps(data).encode()
@@ -158,33 +179,46 @@ async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024):
     if len(body) > 8 * 1024 * 1024:
         raise EngineError("engine-refused", "Upload too large")
     headers = {**headers, "Connection": "close", "Content-Type": mime, "Content-Length": len(body)}
+    request_bytes = request("POST", url, headers) + body
     try:
-        async with asyncio.timeout(timeout):
-            try:
-                reader, writer = await dial(url)
-            except ssl.SSLError:
-                raise
-            except OSError:
-                await asyncio.sleep(0.2)
-                reader, writer = await dial(url)
-            try:
-                writer.write(request("POST", url, headers) + body)
-                await writer.drain()
-                status, fields = await response(reader)
+        async with asyncio.timeout(timeout) as deadline:
+            for attempt in range(2):
                 try:
-                    raw = await read_body(reader, fields, limit)
-                except (ValueError, EOFError, asyncio.LimitOverrunError):
-                    if not 200 <= status < 300:
-                        raise api_error(status, b"", phrase=True) from None
+                    reader, writer = await dial(url)
+                except ssl.SSLError:
                     raise
-                if not 200 <= status < 300:
-                    raise api_error(status, raw, phrase=True)
-                result = json.loads(raw)
-                if not isinstance(result, dict):
-                    raise ValueError
-                return result
-            finally:
-                writer.transport.abort()
+                except OSError:
+                    if attempt:
+                        raise
+                    await asyncio.sleep(0.2)
+                    continue
+                try:
+                    writer.write(request_bytes)
+                    await writer.drain()
+                    if on_upload:
+                        on_upload()
+                    status, fields = await response(reader)
+                    try:
+                        raw = await read_body(reader, fields, limit)
+                    except (ValueError, EOFError, asyncio.LimitOverrunError):
+                        if not 200 <= status < 300:
+                            raise api_error(status, b"", phrase=True) from None
+                        raise
+                finally:
+                    writer.transport.abort()
+                if 200 <= status < 300:
+                    result = json.loads(raw)
+                    if not isinstance(result, dict):
+                        raise ValueError
+                    return result
+                error = api_error(status, raw, phrase=True)
+                if (attempt or error.fatal or status not in (408, 409, 429, 500, 503)
+                        or fields.get("x-should-retry", "").lower() == "false"):
+                    raise error
+                delay = retry_delay(fields)
+                if asyncio.get_running_loop().time() + delay >= deadline.when():
+                    raise error
+                await asyncio.sleep(delay)
     except (OSError, EOFError, asyncio.LimitOverrunError):
         raise EngineError("network") from None
     except (ValueError, RecursionError):

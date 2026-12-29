@@ -1,6 +1,7 @@
 """OpenAI continuous interpretation and manually committed live transcription."""
 import asyncio
 import base64
+import time
 from collections import deque
 
 from .. import http, ws
@@ -28,7 +29,7 @@ class Turns:
         self.order = deque()
         self.text = {}
         self.finals = {}
-        self.emitted = ""
+        self.shown = None
 
     def event(self, event):
         kind = event["type"]
@@ -39,30 +40,31 @@ class Turns:
         elif kind == TRANSCRIPT + "delta":
             item = event["item_id"]
             self.text[item] = self.text.get(item, "") + event["delta"]
-            # Deltas can precede even the first commit acknowledgement.
-            if not self.pending:
-                self._emit(self.text[item])
         elif kind == TRANSCRIPT + "completed":
             self.finals[event["item_id"]] = event["transcript"]
         else:
             return
-        while self.order:
-            item = self.order[0]
-            if item not in self.finals:
-                self._emit(self.text.get(item, ""))
-                break
-            self._emit(self.finals.pop(item))
-            self.order.popleft()
+
+        # Completions can precede their acknowledgement or an earlier final.
+        while self.order and self.order[0] in self.finals:
+            item = self.order.popleft()
+            self.out.turn("source", item, self.finals.pop(item), final=True)
             self.text.pop(item, None)
             self.pending -= 1
-            self.emitted = ""
+            self.shown = None
 
-    def _emit(self, value):
-        # Output is append-only. Don't duplicate the original if the service
-        # revises already emitted text in the final transcript.
-        if len(value) > len(self.emitted) and value.startswith(self.emitted):
-            self.out.text("source", value[len(self.emitted):])
-            self.emitted = value
+        # Before the first commit we may already have live speech. While an
+        # acknowledgement is missing, don't let a later item jump the queue.
+        if self.order:
+            item = self.order[0]
+        elif not self.pending and self.text:
+            item = next(iter(self.text))
+        else:
+            return
+        partial = self.text.get(item)
+        if partial and self.shown != (item, partial):
+            self.out.turn("source", item, partial)
+            self.shown = (item, partial)
 
 
 async def transcribe(socket, audio, turns):
@@ -98,7 +100,7 @@ class OpenAILive:
         id="openai-live", label="OpenAI Live", modes=("transcribe", "translate"),
         cost_per_hour={"transcribe": 1.02, "translate": 2.04},
         leaves_computer=True, sources=("auto", *LANGUAGES), targets=TARGETS,
-        provider="openai", rate=24000,
+        provider="openai", rate=24000, source_modes=("transcribe",),
         notes=("Translation detects the input language automatically. Source hints apply to transcription.",
                "Translation estimate excludes any separate source transcription charge."),
     )
@@ -145,8 +147,12 @@ class OpenAILive:
                 finishing = True
                 return turns.pending == 0
 
-        def receive(event):
+        def receive(event, limit):
             kind = event["type"]
+            if kind in ("session.created", "session.updated"):
+                expiry = event.get("session", {}).get("expires_at")
+                if expiry:
+                    limit.shorten(expiry - time.time())
             if kind == "session.updated" and not ready.is_set():
                 out.ready()
                 ready.set()
@@ -163,7 +169,8 @@ class OpenAILive:
                 return True
 
         await ws.stream(http.endpoint("openai", path, websocket=True), headers,
-                        {"type": "session.update", "session": session}, send, receive)
+                        {"type": "session.update", "session": session}, send, receive,
+                        out=out, seconds=60 * 60)
 
 
 ENGINE = OpenAILive()

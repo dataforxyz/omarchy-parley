@@ -206,12 +206,48 @@ class WebSocket:
                 fragmented = True
 
 
-async def stream(url, headers, setup, send, receive, *, drain=6.5, require_end=True):
-    """Run a full-duplex session. The receiver reads through setup and final output.
+class SessionLimit:
+    """One handover per connection, leaving time for the old run to drain."""
 
-    send(socket) ends with the provider's flush request. receive(event) returns
-    True when all expected output has arrived.
+    def __init__(self, out, seconds):
+        self.out = out
+        self.loop = asyncio.get_running_loop()
+        self.timer = self.cutoff = None
+        self.expired = self.loop.create_future()
+        self.ending = False
+        self.shorten(seconds)
+
+    def shorten(self, seconds, *, notice=False):
+        if self.expired.done():
+            return
+        end = self.loop.time() + seconds
+        cutoff = end - min(0.2, seconds / 10)
+        if not self.cutoff or cutoff < self.cutoff.when():
+            if self.cutoff:
+                self.cutoff.cancel()
+                self.timer.cancel()
+            self.cutoff = self.loop.call_at(cutoff, self.expired.set_result, None)
+            self.timer = self.loop.call_at(end - min(15, seconds / 2), self.request)
+        if notice:
+            self.request()
+
+    def request(self):
+        if not self.ending:
+            self.ending = True
+            self.out.handover()
+
+    def close(self):
+        self.timer.cancel()
+        self.cutoff.cancel()
+        self.expired.cancel()
+
+
+async def stream(url, headers, setup, send, receive, *, out, seconds, drain=6.5, require_end=True):
+    """Run one session. Only an explicit provider end, or a sender with no
+    outstanding work, can finish a session that requires acknowledgement.
     """
+    limit = SessionLimit(out, seconds)
+
     async def listen():
         async for raw in socket:
             event = json.loads(raw)
@@ -219,7 +255,7 @@ async def stream(url, headers, setup, send, receive, *, drain=6.5, require_end=T
                 raise ValueError
             if "error" in event:
                 raise http.api_error(400, event["error"])
-            if receive(event):
+            if receive(event, limit):
                 return
         if require_end or not sender.done():
             raise EngineError("network", "Stream ended early")
@@ -233,18 +269,21 @@ async def stream(url, headers, setup, send, receive, *, drain=6.5, require_end=T
         reader = asyncio.create_task(listen())
         sender = asyncio.create_task(send(socket))
         tasks = [reader, sender]
-        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait([*tasks, limit.expired], return_when=asyncio.FIRST_COMPLETED)
+        limit.ending = True
         if reader in done:
-            sender.cancel()
             reader.result()
-        else:
-            if sender.result():  # No audio or all commits already completed.
-                return
-            done, _ = await asyncio.wait([reader], timeout=drain)
-            if reader in done:
-                reader.result()
-            elif require_end:
-                raise EngineError("network", "Final captions timed out")
+            return
+        if sender not in done:
+            raise EngineError("network", "Session expired before flush")
+        if sender.result():  # No audio or all commits already completed.
+            return
+        done, _ = await asyncio.wait([reader, limit.expired], timeout=drain,
+                                     return_when=asyncio.FIRST_COMPLETED)
+        if reader in done:
+            reader.result()
+        elif require_end:
+            raise EngineError("network", "Final captions timed out")
     except HandshakeError as exc:
         raise http.api_error(exc.status, exc.body) from None
     except Closed as exc:
@@ -255,6 +294,9 @@ async def stream(url, headers, setup, send, receive, *, drain=6.5, require_end=T
     except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
         raise EngineError("engine-refused", "Invalid stream response") from None
     finally:
+        limit.close()
+        if tasks:
+            sender.cancel()
         try:
             if socket:
                 if asyncio.current_task().cancelling():

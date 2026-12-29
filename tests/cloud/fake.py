@@ -2,14 +2,20 @@
 
 Point PARLEY_OPENAI_BASE or PARLEY_GOOGLE_BASE at http://127.0.0.1:<port>.
 Import FakeCloud and use "async with FakeCloud() as server" for server.base,
-or pass a coroutine taking a Peer to script a custom response.
+or pass a coroutine taking a Peer to script a custom response. For a single
+track across handovers, --session-limit N shortens each session to N seconds
+and continues replay at the next chunk. --drop-on-close simulates a lost tail.
+--fail-uploads N refuses the first N transcription uploads with HTTP 503.
 """
+import argparse
 import asyncio
 import base64
 import hashlib
 import json
+import math
 import re
 import struct
+import time
 from pathlib import Path
 
 SOURCE = (Path(__file__).resolve().parents[1] / "fixtures/es-phone-call.txt").read_text().strip()
@@ -91,7 +97,10 @@ class Peer:
 
 
 class FakeCloud:
-    def __init__(self, handler=None):
+    def __init__(self, handler=None, *, session_limit=None, drop_on_close=False, fail_uploads=0):
+        self.session_limit = session_limit
+        self.drop_on_close = drop_on_close
+        self.fail_uploads = fail_uploads
         self.handler = handler or self.replay
         self.tasks = set()
         self.errors = []
@@ -136,41 +145,64 @@ class FakeCloud:
         if peer.method == "POST":
             return await self._phrase(peer)
         peer.upgrade()
-        if peer.path.startswith("/ws/"):
+        if not peer.path.startswith("/ws/"):
+            return await self._openai(peer)
+        notice = None
+        if self.session_limit:
+            remaining = min(15, self.session_limit / 2)
+            notice = asyncio.get_running_loop().call_later(
+                self.session_limit - remaining, peer.send, {"goAway": {"timeLeft": f"{remaining}s"}})
+        try:
             await self._google(peer)
-        else:
-            await self._openai(peer)
+        finally:
+            if notice:
+                notice.cancel()
 
     async def _google(self, peer):
         setup = (await peer.receive())["setup"]
         translate = "outputAudioTranscription" in setup
         peer.send({"setupComplete": {}}, binary=True)
-        elapsed = sent = 0
+        elapsed = sent = self.elapsed if self.session_limit else 0
+        transcript = ""
         while event := await peer.receive():
             data = event["realtimeInput"]
             if data.get("audioStreamEnd"):
-                end = elapsed if elapsed < 27 else SECONDS
+                if self.drop_on_close:
+                    return
+                end = round(elapsed, 4) if self.session_limit or elapsed < 27 else SECONDS
                 await asyncio.sleep(0.12)
             else:
                 elapsed += len(base64.b64decode(data["audio"]["data"])) / 32000
+                if self.session_limit:
+                    self.elapsed = elapsed
                 end = max(sent, elapsed - 0.5)
             source = words(SOURCE, sent, end)
             target = words(TARGET, sent, end)
             sent = end
             content = {}
-            if source:
+            if translate and source:
                 content["inputTranscription"] = {"text": source, "languageCode": "es"}
+            elif not translate:
+                transcript += source
+                if transcript and (data.get("audioStreamEnd") or len(transcript.split()) >= 6):
+                    content["inputTranscription"] = {"text": transcript, "languageCode": "es-419"}
+                    transcript = ""
+                elif source:
+                    content["interimInputTranscription"] = {"text": transcript}
             if translate and target:
                 content["outputTranscription"] = {"text": target, "languageCode": "en"}
             if content:
                 peer.send({"serverContent": content}, binary=True)
             if data.get("audioStreamEnd"):
-                peer.frame(8, b"\x03\xe8")
-                await peer.read_frame()
+                peer.send({"serverContent": {"turnComplete": True}})
+                assert await peer.receive() is None
                 return
 
     async def _phrase(self, peer):
         if peer.path == "/v1/audio/transcriptions":
+            if self.fail_uploads:
+                self.fail_uploads -= 1
+                return peer.reply(503, {"error": {"code": "server_is_overloaded"}})
             wav = peer.body.index(b"RIFF")
             duration = int.from_bytes(peer.body[wav + 40:wav + 44], "little") / 32000
             start = self.elapsed
@@ -189,19 +221,24 @@ class FakeCloud:
 
     async def _openai(self, peer):
         translate = peer.path.startswith("/v1/realtime/translations")
-        peer.send({"type": "session.created"})
+        expiry = math.ceil(time.time() + (self.session_limit or 3600))
+        peer.send({"type": "session.created", "session": {"expires_at": expiry}})
         assert (await peer.receive())["type"] == "session.update"
         peer.send({"type": "session.updated"})
-        elapsed = sent = 0
+        elapsed = sent = self.elapsed if self.session_limit else 0
         turn, transcript = 1, ""
         prefix = "conversation.item.input_audio_transcription."
         while event := await peer.receive():
             kind = event["type"]
             if kind.endswith(".append"):
                 elapsed += len(base64.b64decode(event["audio"])) / 48000
+                if self.session_limit:
+                    self.elapsed = elapsed
                 end = max(sent, elapsed - 0.6)
             else:
-                end = elapsed if elapsed < 27 else SECONDS
+                if self.drop_on_close:
+                    return
+                end = round(elapsed, 4) if self.session_limit or elapsed < 27 else SECONDS
                 await asyncio.sleep(0.12)
             source = words(SOURCE, sent, end)
             target = words(TARGET, sent, end)
@@ -225,7 +262,11 @@ class FakeCloud:
 
 
 async def main():
-    async with FakeCloud() as server:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session-limit", type=float)
+    parser.add_argument("--drop-on-close", action="store_true")
+    parser.add_argument("--fail-uploads", type=int, default=0)
+    async with FakeCloud(**vars(parser.parse_args())) as server:
         print(server.port, flush=True)
         await server.server.serve_forever()
 

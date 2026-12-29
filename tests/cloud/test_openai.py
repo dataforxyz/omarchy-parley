@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import json
+import time
 import unittest
 import wave
 from email.parser import BytesParser
@@ -167,6 +168,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
 
         out = await run(PHRASES, handler, source="es", audio=chunks(3, 16000))
         self.assertEqual(seen, lines[::2][::-1])
+        self.assertEqual([code for code, _ in out.warnings], ["missed"])
         self.assertEqual(out.phrases, [(1700000000 + i, 1700000000.1 + i, lines[i], "translated", "es")
                                        for i in (0, 2)])
 
@@ -193,8 +195,8 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         early = asyncio.Event()
 
         class Listener(Output):
-            def text(self, *args):
-                super().text(*args)
+            def turn(self, *args, **kwargs):
+                super().turn(*args, **kwargs)
                 early.set()
 
         async def vad(audio, rate, **options):
@@ -228,7 +230,10 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
                 return peer.reply(400, {"error": {"code": "audio_too_short"}})
             peer.reply(200, {"text": "Hola", "languages": [{"code": "es"}]})
 
-        out = await run(PHRASES, handler)
+        out = Output()
+        with self.assertRaises(EngineError):
+            await run(PHRASES, handler, out=out)
+        self.assertEqual([code for code, _ in out.warnings], ["missed", "missed"])
         self.assertEqual(out.phrases, [(1700000001, 1700000001.1, "Hola", None, "es")])
 
     async def test_cancel_concurrent_phrases(self):
@@ -249,3 +254,131 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await asyncio.wait_for(task, 30)
         self.assertEqual(active, 0)
+
+    async def test_authoritative_final_replaces_partial_in_commit_order(self):
+        async def handler(peer):
+            peer.upgrade()
+            await peer.receive()
+            peer.send({"type": "session.updated"})
+            prefix = "conversation.item.input_audio_transcription."
+            for item, text in [("a", "We can deliver"), ("b", "Next"), ("c", "week."), ("d", "um")]:
+                await peer.receive()
+                peer.send({"type": prefix + "delta", "item_id": item, "delta": text})
+                await peer.receive()
+                peer.send({"type": "input_audio_buffer.committed", "item_id": item})
+            for item, text in [("c", "week."), ("b", "Next"), ("a", "We can't deliver before Friday."), ("d", "")]:
+                peer.send({"type": prefix + "completed", "item_id": item, "transcript": text})
+            await peer.receive()
+
+        out = await run(LIVE, handler, "transcribe", audio=chunks(4))
+        self.assertIn(("source", "a", "We can deliver", False, None), out.turns)
+        self.assertEqual([item for _, item, _, final, _ in out.turns if final], list("abcd"))
+        self.assertEqual(out.transcript("source"), "We can't deliver before Friday. Next week.")
+        self.assertFalse(out.deltas)
+
+    async def test_drop_while_draining(self):
+        for mode in ("translate", "transcribe"):
+            for clean in (True, False):
+                async def handler(peer):
+                    peer.upgrade()
+                    await peer.receive()
+                    peer.send({"type": "session.updated"})
+                    await peer.receive()
+                    event = await peer.receive()
+                    self.assertIn(event["type"], ("session.close", "input_audio_buffer.commit"))
+                    if clean:
+                        peer.frame(8)
+                        await peer.read_frame()
+
+                with self.subTest(mode=mode, clean=clean), self.assertRaises(EngineError) as error:
+                    await run(LIVE, handler, mode, audio=chunks(1))
+                self.assertEqual(error.exception.code, "network")
+
+    async def test_expiry_handover(self):
+        out = Output()
+
+        async def handler(peer):
+            peer.upgrade()
+            await peer.receive()
+            peer.send({"type": "session.updated", "session": {"expires_at": int(time.time()) + 2}})
+            await peer.receive()
+            async with asyncio.timeout(3):
+                self.assertEqual(await peer.receive(), {"type": "session.close"})
+            peer.send({"type": "session.output_transcript.delta", "delta": "end"})
+            peer.send({"type": "session.closed"})
+            await peer.receive()
+
+        async def audio():
+            yield bytes(4800)
+            await out.handed_over.wait()
+
+        await run(LIVE, handler, audio=audio(), out=out)
+        self.assertTrue(out.handed_over.is_set())
+        self.assertEqual(out.transcript("target"), "end")
+
+    async def test_phrase_retry_and_report_uploads(self):
+        calls = []
+
+        async def handler(peer):
+            calls.append(peer.path)
+            if len(calls) == 1:
+                peer.reply(503, {"error": {"code": "server_is_overloaded"}})
+            else:
+                peer.reply(200, {"text": "Hola"})
+
+        out = await run(PHRASES, handler, "transcribe", audio=chunks(1, 16000))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out.phrases[0][2], "Hola")
+        self.assertEqual(out.warnings, [])
+        self.assertAlmostEqual(out.seconds, 0.2)
+
+    async def test_cost_silence_real_vad(self):
+        from parley.vad import phrases
+
+        async def silent():
+            for _ in range(300):
+                yield bytes(3200)
+
+        async def handler(peer):
+            self.fail("Silence must not be uploaded")
+
+        out = await run(PHRASES, handler, audio=silent(), vad=phrases)
+        self.assertTrue(PHRASES.info.reports_sent)
+        self.assertEqual(out.seconds, 0)
+        self.assertEqual(LIVE.info.source_modes, ("transcribe",))
+
+    async def test_translation_retries_only_text_and_keeps_order(self):
+        calls = []
+
+        async def handler(peer):
+            if peer.path == "/v1/audio/transcriptions":
+                n = peer.body[peer.body.index(b"RIFF") + 44]
+                peer.reply(200, {"text": str(n)})
+                return
+            source = json.loads(peer.body)["messages"][-1]["content"]
+            calls.append(source)
+            if source == "0" and calls.count("0") == 1:
+                peer.reply(503, {})
+            else:
+                peer.reply(200, {"choices": [{"message": {"content": "t" + source}}]})
+
+        out = await run(PHRASES, handler, audio=chunks(2, 16000))
+        self.assertEqual(calls.count("0"), 2)
+        self.assertEqual([p[3] for p in out.phrases], ["t0", "t1"])
+        self.assertAlmostEqual(out.seconds, 0.2)
+        self.assertFalse(out.warnings)
+
+    async def test_no_replay_after_uncertain_upload_or_retry_veto(self):
+        for header in (None, "x-should-retry: false", "Retry-After: 120"):
+            calls = []
+
+            async def handler(peer):
+                calls.append(peer.path)
+                if header:
+                    peer.writer.write(f"HTTP/1.1 503 Busy\r\n{header}\r\nContent-Length: 2\r\n\r\n{{}}".encode())
+
+            out = Output()
+            with self.subTest(header=header), self.assertRaises(EngineError):
+                await run(PHRASES, handler, "transcribe", audio=chunks(1, 16000), out=out)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual([code for code, _ in out.warnings], ["missed"])
