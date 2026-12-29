@@ -38,6 +38,10 @@ def _json(value):
         "<", r"\u003c").replace(">", r"\u003e")
 
 
+class SessionUnavailable(OSError):
+    """A failed status check must never fall back to another call."""
+
+
 def _status():
     reply = sessions.request({"cmd": "status"}, timeout=5)
     if reply.get("code") == "not-running":
@@ -46,7 +50,7 @@ def _status():
     if (not reply.get("ok") or not isinstance(sid, str) or not paths.SESSION_ID.fullmatch(sid)
             or not isinstance(reply.get("partials", []), list)
             or not isinstance(reply.get("settings", {}), dict)):
-        raise OSError("Could not determine the live Parley session.")
+        raise SessionUnavailable("Could not determine the live Parley session.")
     return reply
 
 
@@ -589,23 +593,6 @@ def mcp(args):
     return 0
 
 
-def _run(handler):
-    def run(args):
-        try:
-            return handler(args)
-        except KeyboardInterrupt:
-            return 0
-        except BrokenPipeError:
-            # Prevent the interpreter's final flush from writing to the same pipe.
-            with open(os.devnull, "w") as sink:
-                os.dup2(sink.fileno(), sys.stdout.fileno())
-            return 0
-        except OSError as error:
-            print(f"Parley: {error}", file=sys.stderr)
-            return 1
-    return run
-
-
 def _positive(value):
     count = int(value)
     if not 0 < count <= sys.maxsize:
@@ -615,10 +602,10 @@ def _positive(value):
 
 def add_commands(subparsers):
     def command(name, handler, help_text, read=False):
-        parser = subparsers.add_parser(name, help=help_text)
-        parser.set_defaults(func=_run(handler))
+        parser = subparsers.add_parser(name, help=help_text, description=help_text)
+        parser.set_defaults(func=handler, interrupt_exit=0)
         if read:
-            parser.add_argument("--json", action="store_true")
+            parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
         return parser
 
     recent = command("tail", tail, "show recent words, including live partials", read=True)

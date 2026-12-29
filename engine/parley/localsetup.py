@@ -324,16 +324,16 @@ def _run(args):
 
 
 def add_commands(subparsers):
-    setup = subparsers.add_parser("setup", help="Install or remove an optional engine")
+    setup = subparsers.add_parser("setup", help="install or remove optional local models")
     choices = setup.add_subparsers(required=True, dest="kind")
     for kind, label in (("local", "Private CPU engine"), ("speakers", "Identify recorded speakers")):
-        _options(choices.add_parser(kind, help=label))
+        _options(choices.add_parser(kind, help=label, description=label + ". Review the download size before confirming."))
 
 
 def _options(parser):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--status", action="store_true", help="Print installation status as JSON")
-    group.add_argument("--remove", action="store_true")
+    group.add_argument("--remove", action="store_true", help="Remove the models and runtime, keeping saved sessions")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation")
     parser.add_argument("--json", action="store_true", help="Print machine-readable progress")
     parser.set_defaults(func=_run)

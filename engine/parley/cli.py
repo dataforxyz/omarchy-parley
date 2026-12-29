@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import termios
@@ -203,11 +204,11 @@ def main():
 
     def add(name, func, summary, group=commands):
         cmd = group.add_parser(name, help=summary, description=summary)
-        cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print machine-readable JSON")
         cmd.set_defaults(func=func)
         return cmd
 
-    parser.set_defaults(json=False)
+    parser.set_defaults(json=False, interrupt_exit=1)
     add("open", _summon, "open or focus the Parley window")
     add("start", _summon, "open Parley and start captions")
     add("stop", _control, "stop listening")
@@ -243,12 +244,22 @@ def main():
 
     args = parser.parse_args()
     try:
-        return args.func(args)
+        status = args.func(args)
+        sys.stdout.flush()
+        return status
+    except BrokenPipeError:
+        # The reader has gone away. Don't flush into the closed pipe again at exit.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
     except ValueError:
         print("Invalid value", file=sys.stderr)
         return 2
+    except agent.SessionUnavailable as error:
+        print(error, file=sys.stderr)
+        return 1
     except OSError:
         print("Cannot access the requested file or program", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        return 1
+        return args.interrupt_exit

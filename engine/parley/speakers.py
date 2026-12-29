@@ -173,6 +173,8 @@ def _name(result, value):
                for turns in result["tracks"].values() for turn in turns):
         raise Problem("internal", "Unknown speaker number.")
     if not inline:
+        if sys.stdin.isatty():
+            print(f"Speaker {number} name (blank to clear) ", file=sys.stderr, end="", flush=True)
         name = sys.stdin.readline(256)
     name = sessions.clean(name).strip()
     if len(name) > 100:
@@ -248,11 +250,12 @@ def _run(args):
 
 
 def add_commands(subparsers):
-    parser = subparsers.add_parser("speakers", help="Identify speakers in a saved recording")
-    parser.add_argument("id", type=paths.session_id)
-    parser.add_argument("--json", action="store_true")
+    parser = subparsers.add_parser("speakers", help="identify speakers in a saved recording",
+                                   description="Label voices locally after a call. Run 'parley setup speakers' first.")
+    parser.add_argument("id", type=paths.session_id, help="Session ID from 'parley sessions list'")
+    parser.add_argument("--json", action="store_true", help="Print machine-readable results")
     actions = parser.add_mutually_exclusive_group()
-    actions.add_argument("--show", action="store_true")
+    actions.add_argument("--show", action="store_true", help="Show existing labels without reanalyzing")
     actions.add_argument("--name", metavar="N", help="Read a name from stdin, blank to clear")
     actions.add_argument("--count", type=int, choices=range(1, 33), default=0, metavar="N",
                          help="Number of computer-audio speakers (1 to 32)")

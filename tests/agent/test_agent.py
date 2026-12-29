@@ -5,7 +5,6 @@ import select
 import signal
 import socketserver
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -14,7 +13,7 @@ from unittest.mock import patch
 
 from parley import paths
 
-RUN = [sys.executable, str(Path(__file__).with_name("runner.py"))]
+CLI = paths.plugin_root() / "bin/parley"
 HANG = 30  # only reached when something is stuck, so a busy machine still passes
 SID = "2026-01-18_101010"
 OLD = "2025-02-10_152000"
@@ -84,14 +83,14 @@ class AgentTests(unittest.TestCase):
         return path
 
     def cli(self, *args, code=0, stdin=None):
-        p = subprocess.run([*RUN, *args], input=stdin, text=True, capture_output=True, timeout=HANG)
+        p = subprocess.run([CLI, *args], input=stdin, text=True, capture_output=True, timeout=HANG)
         self.assertEqual(p.returncode, code, p)
         if code == 0:
             self.assertEqual(p.stderr, "")
         return p.stderr or p.stdout
 
     def follow(self, *args):
-        p = subprocess.Popen([*RUN, "follow", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.Popen([CLI, "follow", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         def cleanup():
             if p.poll() is None:
                 p.kill()
