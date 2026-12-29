@@ -5,7 +5,7 @@ import wave
 from unittest.mock import patch
 
 from parley import paths, vad
-from parley.engines.base import EngineConfig
+from parley.engines.base import Chunk, EngineConfig
 from parley.segments import Segments
 
 
@@ -75,6 +75,21 @@ class Segmentation(unittest.TestCase):
 
 
 class VoiceDetection(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_consumer_preserves_capture_times(self):
+        rate = 16000
+        async def captured():
+            for i in range(36):
+                yield Chunk((b"\x01\x10" if i % 6 == 0 else b"\0\0") * 1600, 1000 + i / 10)
+        phrases = []
+        with patch("parley.vad.time.time", return_value=1000.1) as clock:
+            async for phrase in vad.phrases(captured(), rate):
+                phrases.append(phrase)
+                clock.return_value += 1.4  # wait for each response before reading more
+        self.assertEqual(len(phrases), 6)
+        self.assertAlmostEqual(phrases[0].start, 1000)
+        self.assertGreater(phrases[-1].start, 1002.8)
+        self.assertLessEqual(phrases[-1].end, 1003.6)
+
     async def test_phone_call(self):
         path = paths.plugin_root() / "tests/fixtures/es-phone-call.wav"
         with wave.open(str(path)) as wav:

@@ -86,7 +86,7 @@ class Recording:
         self.gap = False
 
     def write(self, pcm):
-        when = time.time() - len(pcm) / (2 * RECORD_RATE)
+        when = pcm.t if hasattr(pcm, "t") else time.time() - len(pcm) / (2 * RECORD_RATE)
         if self.start is None:
             self.start = when
         # Count samples, not event-loop jitter. Re-anchor after device loss or

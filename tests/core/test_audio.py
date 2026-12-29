@@ -18,7 +18,7 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
         states = []
         feed = Feed(states.append)
         feed.receive(sound)
-        stream = chunks(feed.queue, lambda: None)
+        stream = chunks(feed.queue, lambda block: None)
         self.assertEqual(await anext(stream), sound)
         for _ in range(300):
             feed.receive(quiet)
@@ -32,7 +32,7 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(feed.queue)
         self.assertEqual([block async for block in stream], [])
         feed.receive(sound)
-        stream = chunks(feed.queue, lambda: None)
+        stream = chunks(feed.queue, lambda block: None)
         feed.end()
         self.assertEqual([block async for block in stream], [quiet] * 10 + [sound])
 
@@ -62,7 +62,7 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
         with patch("parley.audio.time.monotonic", return_value=now - 4):
             for i in range(40):
                 feed.receive(bytes([i]) * 3200)
-        stream = chunks(feed.queue, lambda: None, warning=self.fail)
+        stream = chunks(feed.queue, lambda block: None, warning=self.fail)
         feed.end()
         self.assertEqual([block[0] async for block in stream], list(range(40)))
 
@@ -79,7 +79,7 @@ class Buffer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(warnings, ["missed"])
         feed.receive(b"\xff\x03")
         warnings.clear()
-        stream = chunks(feed.queue, lambda: None, warning=warnings.append)
+        stream = chunks(feed.queue, lambda block: None, warning=warnings.append)
         feed.end()
         self.assertEqual([block async for block in stream], [b"\xff\x03"])
         self.assertIn("missed", warnings)

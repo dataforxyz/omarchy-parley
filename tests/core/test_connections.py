@@ -1,14 +1,17 @@
 """Drive capture one numbered block at a time. No wall-clock waits or devices."""
 import asyncio
+import json
 import struct
+import subprocess
+import time
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from parley import audio, core, engines, keys, sessions, settings
-from parley.engines.base import EngineError, EngineInfo
-from support import PrivateHome
+from parley.engines.base import Chunk, EngineError, EngineInfo
+from support import CLI, PrivateHome
 
 
 class Fake:
@@ -24,7 +27,7 @@ class Fake:
         return None
 
     async def run(self, cfg, stream, out):
-        call = SimpleNamespace(out=out, cfg=cfg, blocks=[], drained=False, done=False,
+        call = SimpleNamespace(out=out, cfg=cfg, blocks=[], times=[], drained=False, done=False,
                                release=asyncio.Event(), fail=False)
         self.calls.append(call)
         try:
@@ -34,6 +37,7 @@ class Fake:
             async for block in stream:
                 assert len(block) == self.info.rate // 5
                 # The middle, because resampling smooths the edges between blocks.
+                call.times.append(getattr(block, "t", None))
                 call.blocks.append(struct.unpack_from("<h", block, len(block) // 2)[0])
                 if call.fail:
                     raise EngineError("network")
@@ -204,6 +208,45 @@ class Switches(Scripted):
         self.assertNotIn("reconnecting", str(self.log))
         self.assertEqual([e["text"] for e in self.log if e["type"] == "segment"],
                          ["Later.", "Earlier."])
+
+    async def test_spoken_order_during_real_overlap(self):
+        old = self.first.calls[0]
+        self.send(101)
+        await self.until(lambda: len(old.blocks) == 2)
+        self.change(target="fr")
+        await self.until(lambda: old.drained and len(self.first.calls) == 2)
+        new = self.first.calls[1]
+        self.send(102)
+        await self.until(lambda: new.blocks)
+        self.assertFalse(old.done)
+        new.out.turn("source", "a", "Yes")
+        new.out.turn("source", "a", "Yes, Friday.", final=True)
+        old.out.text("source", "Can you")
+        old.out.text("source", " deliver?")
+        for run in (old, new):
+            run.release.set()
+        self.session.stop()
+        await self.task
+        events = [e for e in self.log if e["type"] in ("partial", "segment")]
+        self.assertEqual([e["text"] for e in events if e["type"] == "segment"],
+                         ["Yes, Friday.", "Can you deliver?"])
+        for e, call in zip(events, (new, new, old, old), strict=True):
+            self.assertIn("start", e)
+            self.assertGreaterEqual(e["start"], call.times[0])
+            self.assertLessEqual(e.get("end", e["start"]), call.times[-1] + .1)
+        self.assertLess(events[-1]["start"], events[0]["start"])
+        transcript = (self.session.journal.path / "transcript.txt").read_text()
+        self.assertLess(transcript.index("Can you deliver?"), transcript.index("Yes, Friday."))
+        data = json.loads(subprocess.check_output([CLI, "tail", "--json"], timeout=30))
+        self.assertEqual([e["text"] for e in data["segments"]],
+                         ["Can you deliver?", "Yes, Friday."])
+
+    async def test_resampled_chunks_keep_capture_times(self):
+        rate, receive = self.sources["them"]
+        start = time.time() + 1
+        receive(Chunk(bytes(rate // 5), start))
+        await self.until(lambda: len(self.first.calls[0].times) == 2)
+        self.assertEqual(self.first.calls[0].times[-1], start)
 
     async def test_turn_revisions_deletion_and_flush(self):
         out = self.first.calls[0].out

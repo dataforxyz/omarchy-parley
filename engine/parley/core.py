@@ -55,7 +55,8 @@ class Connection:
         if price is not None:
             session.cost += seconds * price / 3600
 
-    def count(self):
+    def count(self, block):
+        self.output.heard(block.t, block.t + .1)
         self.read = True
         if not self.engine.info.reports_sent:
             self.sent(.1)

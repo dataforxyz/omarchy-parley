@@ -27,6 +27,7 @@ def _exec_recorder():
 if __name__ == "__main__":
     _exec_recorder()
 
+from .engines.base import Chunk
 from .vad import rms
 
 _MUTE = 300     # 30 seconds, in 100 ms chunks
@@ -91,10 +92,14 @@ async def capture(track, rate, fixed, receive):
             ) as proc:
                 watch = None if fixed else asyncio.create_task(_watch(proc, track, device))
                 try:
+                    stamp = None
                     while True:
                         async with asyncio.timeout(3):
                             block = await proc.stdout.readexactly(rate // 10 * 2)
-                        receive(block)
+                        if stamp is None:
+                            stamp = time.time() - .1
+                        receive(Chunk(block, stamp))
+                        stamp += .1
                         delay = 0.5
                 except asyncio.IncompleteReadError:
                     if watch and watch.done():
@@ -158,6 +163,8 @@ class Feed:
             self.state("reconnecting", "no-audio-device")
             return
         now = time.monotonic()
+        if not isinstance(block, Chunk):
+            block = Chunk(block, time.time() - len(block) / (2 * RATE))
         self.quiet = self.quiet + 1 if self.silent(block) else 0
         if self.quiet > _MUTE:
             self.lead.append((now, block))
@@ -196,6 +203,10 @@ class Resampler:
         self.tail = bytes(2 * (_TAPS - 1))
 
     def __call__(self, block):
+        pcm = self._convert(block)
+        return Chunk(pcm, block.t) if isinstance(block, Chunk) else pcm
+
+    def _convert(self, block):
         data = self.tail + block
         self.tail = data[-len(self.tail):]
         if data.count(0) == len(data):
@@ -220,7 +231,7 @@ async def chunks(queue, count, warning=None, rate=RATE):
     while (item := await queue.get()) is not None:
         timestamp, block = item
         if time.monotonic() - timestamp < _BACKLOG / 10:
-            count()
+            count(block)
             yield resample(block) if resample else block
         elif warning:
             warning("missed")
