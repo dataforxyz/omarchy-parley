@@ -139,10 +139,12 @@ class Track:
         elif self.active is None and self.retry is None:
             self.replace()
 
-    def replace(self, handover=False):
+    def replace(self, handover=False, *, new_engine=False):
         if self.retry:
             self.retry.cancel()
             self.retry = None
+        if new_engine:
+            self.feed.change_engine(self.active)
         if self.feed.queue is None:
             return
         old = self.active
@@ -462,7 +464,7 @@ class Session:
             if name not in self.tracks:
                 self.tracks[name] = Track(self, name, self.device if name == "them" else None)
             elif restart:
-                self.tracks[name].replace()
+                self.tracks[name].replace(new_engine=old is not engine)
         if old is not None and old is not engine:
             self.retire(old)
         if changed:

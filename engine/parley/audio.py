@@ -138,6 +138,18 @@ class Feed:
             self.queue.put_nowait(None)
             self.queue = None
 
+    def change_engine(self, active):
+        # The retiring connection drains its own queue. If there is no
+        # connection, nobody can safely consume the old provider's backlog.
+        self.lead.clear()
+        if not active and self.queue is not None:
+            old, self.queue = self.queue, asyncio.Queue()
+            while not old.empty():
+                _, block = old.get_nowait()
+                if rms(block) >= _SILENCE:
+                    self.warning("missed")
+                    break
+
     def receive(self, block):
         if block is None:
             self.end()

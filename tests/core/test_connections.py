@@ -111,6 +111,34 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
 
 
 class Switches(Scripted):
+    async def test_engine_switch_discards_private_retry_queue(self):
+        # The private engine is offline and has never read the buffered words.
+        self.next.info = replace(self.next.info, leaves_computer=False)
+        self.next.offline = True
+        self.unlock.set()
+        self.change(engine="next")
+        await self.until(lambda: self.session.state == "reconnecting")
+        self.send(777)
+        self.change(engine="openai-live")
+        await self.until(lambda: self.session.engine is self.first)
+        self.send(222)
+        await self.until(lambda: len(self.first.calls) == 2 and self.first.calls[1].blocks)
+        self.assertEqual(self.first.calls[1].blocks, [222])
+        self.assertTrue(any(e.get("code") == "missed" for e in self.log))
+
+    async def test_engine_switch_clears_lead_in_even_when_paused(self):
+        with patch.object(audio, "_MUTE", 0), patch.object(audio, "_PAUSE", 2):
+            self.send(20)
+            self.send(20)
+            self.assertEqual(self.session.state, "paused")
+            self.unlock.set()
+            self.change(engine="next")
+            await self.until(lambda: self.session.engine is self.next)
+            self.send(333)
+            await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
+            self.assertEqual(self.next.calls[0].blocks, [333])
+            self.assertFalse(any(e.get("code") == "missed" for e in self.log))
+
     async def test_mic_off_during_lookup(self):
         self.change(mic=True)
         await self.until(lambda: len(self.first.calls) == 2)
