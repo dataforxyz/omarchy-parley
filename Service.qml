@@ -198,7 +198,7 @@ Item {
   function launch() {
     if (!starting || active || engineProcess.running) return
     confirmed = false
-    savingAudio = settings.saveAudio
+    savingAudio = false
     pending = ({})
     configurationRefused = false
     active = true
@@ -274,7 +274,11 @@ Item {
         !Data.code(e.source) || !Data.code(e.target) || typeof e.mic !== "boolean") return
     if (e.type === "session.started") {
       live.reset()
-      if (typeof e.saveAudio === "boolean") savingAudio = e.saveAudio
+      savingAudio = e.saveAudio === true
+      // A terminal edit may have landed during startup. Reflect the new
+      // default in Setup without writing it back over newer preferences.
+      if (typeof e.saveAudio === "boolean" && e.saveAudio !== settings.saveAudio)
+        settings = Object.assign({}, settings, {saveAudio: e.saveAudio})
       sessionId = e.id
       began = e.t
       elapsed = Math.max(0, Math.floor(Date.now() / 1000 - began))
@@ -305,8 +309,9 @@ Item {
     case "config":
       configuration(e)
       break
-    case "audio":
-      if (e.track === "them" || e.track === "me") savingAudio = true
+    case "recording":
+      // An audio event describes a file, even if writing it later failed.
+      if (confirmed && !ended && typeof e.on === "boolean") savingAudio = e.on
       break
     case "partial":
     case "segment":
@@ -323,6 +328,10 @@ Item {
       }
       break
     case "error":
+      if (e.code === "audio-not-saved" || e.code === "transcript-not-saved") {
+        live.accept(e)
+        break
+      }
       if (!e.fatal && ["no-key", "bad-key", "not-set-up", "unsupported-language"].includes(e.code))
         configurationRefused = true
       if (["overloaded", "missed"].includes(e.code) && !e.fatal) report(e.code)
@@ -331,6 +340,8 @@ Item {
       break
     case "session.ended":
       ended = true
+      savingAudio = false
+      live.accept(e)
       if (e.complete === false) report("incomplete")
       if (e.reason === "error" && !problem) problem = "internal"
       if (began) elapsed = Math.max(0, Math.floor(e.t - began))
@@ -347,6 +358,7 @@ Item {
   property int queryId: 0
   property bool fetching: false
   property string archivedId: ""
+  property string largeSession: ""
   property var events: []
   property int cursor: 0
   signal archiveReady()
@@ -374,18 +386,24 @@ Item {
     }, query, true, 8388608)
   }
 
+  function historyError(id, tooLarge) {
+    largeSession = tooLarge ? id : ""
+    problem = tooLarge ? "tooLarge" : "history"
+  }
+
   function readSession(id) {
     if (!Data.validId(id)) return
     cancelQuery()
     const token = queryId
     fetching = true
-    run(["sessions", "show", id], (ok, rows) => {
+    run(["sessions", "show", id], (ok, rows, status, tooLarge) => {
       if (token !== queryId) return
       if (!ok || !Array.isArray(rows)) {
         fetching = false
-        problem = "history"
+        historyError(id, tooLarge)
         return
       }
+      if (problem === "tooLarge" || problem === "history") problem = ""
       archivedId = id
       archive.reset()
       events = rows
@@ -421,11 +439,11 @@ Item {
     const id = archivedId
     if (!Data.validId(id) || copying) return
     copying = true
-    run(["sessions", "show", id], (ok, rows) => {
+    run(["sessions", "show", id], (ok, rows, status, tooLarge) => {
       copying = false
       if (archivedId !== id) return
       if (!ok || !Array.isArray(rows)) {
-        problem = "history"
+        historyError(id, tooLarge)
         return
       }
       const lines = rows.filter(e => Data.validEvent(e) && e.type === "segment" &&

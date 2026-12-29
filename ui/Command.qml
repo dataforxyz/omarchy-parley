@@ -13,7 +13,7 @@ Item {
   property bool searching: false
   property int limit: 1048576
 
-  function finish(ok, output, status) {
+  function finish(ok, output, status, tooLarge = false) {
     const callback = done
     if (!callback) return
     done = null
@@ -24,7 +24,7 @@ Item {
       try { output = JSON.parse(output) }
       catch (err) { ok = false }
     }
-    callback(ok, ok ? output : null, status)
+    callback(ok, ok ? output : null, status, tooLarge)
   }
 
   Process {
@@ -42,7 +42,9 @@ Item {
     onExited: (code, status) => {
       // The CLI returns [] and status 3 for a valid search with no matches.
       const success = code === 0 || (request.searching && code === 3 && result.text.trim() === "[]")
-      request.finish(success && status === 0 && result.text.length <= request.limit, result.text, code)
+      // Check UTF-8 bytes before converting a large archive to a QML string.
+      const tooLarge = result.data.byteLength > request.limit
+      request.finish(success && status === 0 && !tooLarge, tooLarge ? "" : result.text, code, tooLarge)
     }
   }
   Timer {

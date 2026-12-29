@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons as Commons
 import "parley" as Parley
 import "parley/ui/Data.js" as Data
 
@@ -9,6 +10,21 @@ ShellRoot {
   readonly property string name: Quickshell.env("PARLEY_SCENE")
 
   Parley.Service { id: backend }
+  Parley.BarWidget {
+    id: indicator
+    bar: QtObject {
+      readonly property bool vertical: false
+      readonly property int barSize: 26
+      readonly property bool foregroundAnimationEnabled: false
+      readonly property string fontFamily: Commons.Style.font.family
+      readonly property color barForeground: Commons.Color.foreground
+      readonly property color urgent: Commons.Color.urgent
+      readonly property QtObject shell: QtObject {
+        function serviceFor(id) { return backend }
+      }
+      function hideTooltip(item) {}
+    }
+  }
   Parley.Window {
     id: panel
     service: backend
@@ -64,6 +80,7 @@ ShellRoot {
             return
           }
           if (command[0] === "{") backend.receive(command)
+          if (command === "clearCopy") Quickshell.clipboardText = "Cleared"
           if (command === "again") panel.open('{"action":"start"}')
           if (command === "update") probe.update()
           client.write((command === "tools" ? probe.tools() : probe.read()) + "\n")
@@ -81,6 +98,7 @@ ShellRoot {
         setup: panel.workspace && panel.workspace.setup, page: panel.workspace && panel.workspace.page, fetching: backend.fetching,
         history: backend.sessions.length, panes: state, safe: Data.neutral("<img a='a'>"),
         installed: backend.engine && backend.engine.available === null, progress: backend.localModels.downloaded,
+        pending: backend.live.source.pending.size, barTip: indicator.children[0].tooltipText,
         recording: backend.savingAudio, identifying: backend.speakers.running, fraction: backend.speakers.fraction,
         downloading: backend.speakerModels.running, identified: backend.archive.identified,
         available: backend.speakerModels.ready, audio: backend.archive.audio,
