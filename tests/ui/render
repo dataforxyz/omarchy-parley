@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Usage: tests/ui/render live 2304x1536 2 tokyo-night /tmp/live.png"""
+import argparse
+from tempfile import NamedTemporaryFile
+
+from harness import display
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("scene", choices="live long empty first history archive insights scroll error crash paused reconnecting markup rtl host".split())
+parser.add_argument("size", help="physical pixels, e.g. 980x620")
+parser.add_argument("scale", type=int)
+parser.add_argument("theme")
+parser.add_argument("output", nargs="?", help="PNG path (defaults to a temporary file)")
+parser.add_argument("--language", default="en")
+args = parser.parse_args()
+with display(args.scene, args.size, args.scale, args.theme, args.language) as session:
+    if not args.output:
+        with NamedTemporaryFile(prefix="parley-", suffix=".png", delete=False) as png:
+            args.output = png.name
+    session.capture(args.output)
+    if session.log.exists():
+        for line in session.log.read_text(errors="replace").splitlines():
+            if "WARN scene" in line or "ERROR" in line and "swaybg" not in line:
+                print(line)
+    print(args.output)
