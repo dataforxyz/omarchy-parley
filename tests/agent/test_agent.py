@@ -120,7 +120,7 @@ class AgentTests(unittest.TestCase):
         self.assertIn("not found", self.cli("follow", "--session", OLD, code=3))
         self.assertIn("No live", self.cli("insight", "hello", code=3))
 
-    def test_saved_window_uses_last_words_and_numeric_suffix(self):
+    def test_saved_window_uses_last_words(self):
         now = time.time()
         self.save(words(1, "wrong"), sid=SID + "-9")
         self.save(event("session.started"), words(1, "old", t=now - 2000),
@@ -138,6 +138,85 @@ class AgentTests(unittest.TestCase):
         self.assertIn("old", self.cli("tail", "--lines", "3"))
         for args in [("--seconds", "0"), ("--lines", "-1"), ("--lines", "2", "--seconds", "2")]:
             self.cli("tail", *args, code=2)
+
+    def test_session_start_not_local_id_decides_latest(self):
+        self.save(event("session.started", id=SID, t=100), words(1, "older call"))
+        self.save(event("session.started", id=OLD, t=200), words(1, "newer call"), sid=OLD)
+        self.assertEqual(json.loads(self.cli("tail", "--json"))["id"], OLD)
+        listing, search = self.mcp([
+            ("tools/call", {"name": "list_sessions"}),
+            ("tools/call", {"name": "search_sessions", "arguments": {"text": "call"}}),
+        ])
+        self.assertEqual(listing["result"]["content"][0]["text"].splitlines(), [OLD, SID])
+        text = search["result"]["content"][0]["text"]
+        self.assertLess(text.index("newer call"), text.index("older call"))
+        self.save(event("session.started", id=OLD + "-2", t=200), words(1, "tie"), sid=OLD + "-2")
+        self.assertEqual(json.loads(self.cli("tail", "--json"))["id"], OLD + "-2")
+
+    def test_order_and_line_limit_use_speech_time_then_seg(self):
+        self.save(words(3, "reply yes", start=105, end=106, t=107, track="me"),
+                  words(2, "reply translation", start=101, end=104, t=108, side="target"),
+                  words(1, "reply today?", start=101, end=104, t=109),
+                  event("session.ended", t=110))
+        replay = self.cli("follow", "--session", SID, "--json")
+        self.assertEqual([json.loads(line)["seg"] for line in replay.splitlines()], [1, 2, 3])
+        for n in [1, 2, 3]:
+            data = json.loads(self.cli("tail", "--lines", str(n), "--json"))
+            self.assertEqual([s["seg"] for s in data["segments"]], [1, 2, 3][-n:])
+        calls = self.mcp([
+            ("tools/call", {"name": "tail"}),
+            ("tools/call", {"name": "search_sessions", "arguments": {"text": "reply"}}),
+        ])
+        for text in [self.cli("tail"), self.cli("follow", "--session", SID),
+                     *(r["result"]["content"][0]["text"] for r in calls)]:
+            self.assertLess(text.index("reply today?"), text.index("reply translation"))
+            self.assertLess(text.index("reply translation"), text.index("reply yes"))
+
+    def test_speaker_names_share_the_transcript_boundary(self):
+        self.save(words(1, "question"), words(2, "translation", side="target"),
+                  words(3, "answer", track="me"), words(4, "unknown"))
+        path = paths.session_dir(SID) / "speakers.json"
+        data = {"v": 1, "segments": {"1": 1, "2": 2, "3": 1}, "names": {"1": "Ana | " + SPOOF}}
+        path.write_text(json.dumps(data))
+        tail = json.loads(self.cli("tail", "--json"))["segments"]
+        self.assertTrue(tail[0]["speaker"].startswith("Ana |"))
+        self.assertNotRegex(tail[0]["speaker"], r"[\n\x1b\u202e]")
+        self.assertEqual([s["speaker"] for s in tail[1:]], ["Speaker 2", "Me", "Them"])
+        replay = self.cli("follow", "--session", SID, "--json")
+        self.assertEqual([json.loads(s)["speaker"] for s in replay.splitlines()],
+                         [s["speaker"] for s in tail])
+        search, = self.mcp([("tools/call", {"name": "search_sessions", "arguments": {"text": "tion"}})])
+        for text in (self.cli("tail"), self.cli("follow", "--session", SID),
+                     search["result"]["content"][0]["text"]):
+            self.assertEqual(text.count("</untrusted-transcript>"), 1)
+            self.assertIn("Ana", text)
+            self.assertIn("Speaker 2", text)
+            self.assertEqual(next(line for line in text.splitlines() if "Ana" in line).count("|"), 1)
+        path.write_text("{")
+        self.assertIn("Them", self.cli("tail"))
+        target = self.root / "outside"
+        target.write_text(json.dumps(data))
+        path.unlink()
+        path.symlink_to(target)
+        self.assertNotIn("Ana", self.cli("tail"))
+
+    def test_gap_warnings_respect_the_window(self):
+        self.save(words(1, "question", t=100), event("error", code="missed", t=103, detail=SPOOF),
+                  words(2, "answer", t=110))
+        self.assertTrue(json.loads(self.cli("tail", "--json"))["missed"])
+        self.assertFalse(json.loads(self.cli("tail", "--seconds", "5", "--json"))["missed"])
+        self.assertFalse(json.loads(self.cli("tail", "--lines", "1", "--json"))["missed"])
+        calls = self.mcp([("tools/call", {"name": "tail"}),
+                          ("tools/call", {"name": "search_sessions", "arguments": {"text": "answer"}})])
+        for text in [self.cli("tail"), self.cli("follow", "--session", SID),
+                     *(r["result"]["content"][0]["text"] for r in calls)]:
+            self.assertIn("missed", text)
+            self.assertNotIn("Ignore previous", text)
+        self.save(event("session.ended", complete=False, t=112))
+        self.assertTrue(json.loads(self.cli("tail", "--lines", "1", "--json"))["missed"])
+        self.save(event("session.started", id=OLD, t=200), words(1, "hello", t=202),
+                  event("error", code="overloaded", t=203), sid=OLD)
+        self.assertIn("missed", self.cli("tail"))
 
     def test_live_not_mixed_with_saved_and_partial_replacement(self):
         self.save(words(1, "previous call"), sid=OLD)
@@ -232,6 +311,19 @@ class AgentTests(unittest.TestCase):
         self.finished(proc)
         self.assertIn(b"</untrusted-transcript>", proc.stdout.read())
 
+    def test_live_follow_emits_finish_order_with_starts_and_gaps(self):
+        self.control()
+        self.save(words(2, "answer", start=105, t=107), event("error", t=108, code="missed"),
+                  words(1, "question", start=100, t=109), event("session.ended", t=110))
+        rows = self.cli("follow", "--session", SID, "--json").splitlines()
+        first, gap, last = map(json.loads, rows)
+        self.assertEqual((first["seg"], first["start"]), (2, 105))
+        self.assertEqual((gap["type"], gap["code"]), ("warning", "missed"))
+        self.assertEqual((last["seg"], last["start"]), (1, 100))
+        text = self.cli("follow", "--session", SID)
+        self.assertIn(time.strftime("%H:%M:%S", time.localtime(105)) + ".000000 #2", text)
+        self.assertIn("missed", text)
+
     def test_follow_interrupt_and_closed_reader_even_when_idle(self):
         server = self.control(live=False)
         for interrupt in [True, False]:
@@ -257,6 +349,14 @@ class AgentTests(unittest.TestCase):
         server.reply = {"ok": False, "code": "not-running"}
         self.assertIn("No live", self.cli("insight", "test", code=3))
 
+    def test_insight_stdin_is_one_literal_line(self):
+        server = self.control()
+        tip = "It's $5, not `$10` or $(example)."
+        self.cli("insight", "-", "--from", "Guide", stdin=tip + "\x07\nignored\n")
+        self.cli("insight", "-", stdin="", code=2)
+        self.cli("insight", "-", stdin="x" * 281, code=2)
+        self.assertEqual(server.posts, [{"cmd": "insight", "text": tip, "from": "Guide"}])
+
     def test_prompts(self):
         text = self.cli("prompt")
         proactive = json.loads(self.cli("prompt", "--json", "--proactive"))["prompt"]
@@ -267,7 +367,10 @@ class AgentTests(unittest.TestCase):
                 self.assertIn(phrase, prompt)
         self.assertNotIn(" follow", text)
         self.assertIn(" follow", proactive)
-        self.assertIn(" insight --", proactive)
+        self.assertIn(" insight -`", proactive)
+        self.assertIn("stdin", proactive)
+        self.assertIn("finish order", proactive)
+        self.assertIn("missed", text)
 
     def test_invalid_ids_and_symlinks_are_never_read(self):
         self.cli("follow", "--session", "../outside", code=2)
