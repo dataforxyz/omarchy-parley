@@ -30,7 +30,7 @@ These are estimated USD prices per hour of audio for **one track**. Adding the m
 
 ## Read and revisit a call
 
-- **Ctrl+Space** starts or stops listening. **Ctrl+M** toggles the microphone. Choices in the window carry over to the next call.
+- **Ctrl+Space** starts or stops listening. **Ctrl+M** toggles the microphone. Confirmed choices in the window carry over to the next call.
 - Drag the divider, hide a pane or choose a stacked layout. **Ctrl++** and **Ctrl+−** change text size. **Ctrl+0** resets the text size and divider.
 - Scroll up to read at your own pace. Choose **Back to live** to catch up. Select text and use **Ctrl+C**, or click the copy icon for a whole pane.
 - **Ctrl+H** opens History. Search, open, copy or delete a saved session. **Esc** clears a selection or goes back. **Ctrl+W** closes Parley and stops capture.

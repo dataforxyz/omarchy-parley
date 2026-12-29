@@ -131,6 +131,8 @@ class Window(unittest.TestCase):
                     self.assertIn("Audio goes to OpenAI", d.probe("labels"))
                 d.keys("m", ctrl=True)
                 d.until(lambda s: s["settings"]["mic"] != current)
+                d.until(lambda s: not s["saving"])
+                self.assertFalse(json.loads((d.work / "prefs").read_text())["mic"])
                 mic = next(b for b in d.tools() if b["name"] == action)
                 self.assertEqual(current, mic["active"])
                 self.assertIn(action, d.probe("labels"))
@@ -148,6 +150,16 @@ class Window(unittest.TestCase):
                     self.assertIn("Audio goes to OpenAI", d.probe("labels"))
             d.event("session.ended", complete=False, saved=True, reason="stopped")
             self.assertIn("words may be missing from this call", " ".join(d.probe("labels")))
+
+    def test_failed_start_leaves_the_previous_call_intact(self):
+        with display() as d:
+            d.click("Stop")
+            count = d.until(lambda s: s["phase"] == "idle")["count"]
+            (d.work / "busy").touch()
+            d.click("Start")
+            state = d.until(lambda s: not s["busy"] and s["problem"] == "already-running")
+            self.assertEqual(count, state["count"])
+            self.assertNotIn("words may be missing", " ".join(d.probe("labels")))
 
     def test_regression_device(self):
         with display() as d:
@@ -322,6 +334,21 @@ class Window(unittest.TestCase):
             self.assertEqual(state["settings"], before)
             self.assertFalse([c for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"]])
 
+    def test_mute_survives_an_obsolete_unmute_reply(self):
+        with display("empty") as d:
+            d.click("Start")
+            d.until(lambda s: s["phase"] == "listening")
+            (d.work / "hold").touch()
+            d.keys("m", "m", ctrl=True)
+            reply = dict(id="2026-06-24_090000", engine="openai-live", mode="translate", source="es", target="en")
+            for request, mic in [(1, True), (2, False)]:
+                state = d.event("config", request=request, mic=mic, **reply)
+                self.assertFalse(state["settings"]["mic"])
+            d.until(lambda s: not s["saving"])
+            self.assertFalse(json.loads((d.work / "prefs").read_text())["mic"])
+            self.assertNotIn("mic=true", str(d.calls()))
+            (d.work / "hold").unlink()
+
     def test_refusal_restores_the_saved_choice_not_a_temporary_one(self):
         with display("empty") as d:
             (d.work / "installed").touch()
@@ -336,12 +363,9 @@ class Window(unittest.TestCase):
             d.keys("Down", "Down", "Return")
             d.until(lambda s: s["problem"] == "no-key" and s["settings"]["engine"] == "openai-live")
             d.click("Stop")
-            d.until(lambda s: s["settings"]["engine"] == "local")
-            d.wait(lambda: json.loads(prefs.read_text())["engine"] == "local")
-            time.sleep(.3)
+            d.until(lambda s: s["settings"]["engine"] == "local" and not s["saving"])
             self.assertEqual(json.loads(prefs.read_text())["engine"], "local")
-            sets = [a for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"] for a in c["args"][2:]]
-            self.assertEqual({a.split("=")[0] for a in sets}, {"engine"})  # never the language or mode
+            self.assertFalse(any(c.get("args", [])[:2] == ["settings", "set"] for c in d.calls()))
 
     def test_old_refusal_leaves_a_newer_choice_alone(self):
         ident = "2026-06-24_090000"
@@ -350,19 +374,18 @@ class Window(unittest.TestCase):
             d.click("Start")
             d.until(lambda s: s["phase"] == "listening")
             (d.work / "hold").touch()  # answer by hand
-            for keys in (("Down", "Down"), ("Down",)):
+            for engine, keys in (("google-live", ("Down", "Down")), ("local", ("Down",))):
                 d.click("engine")
                 d.keys(*keys, "Return")
-                time.sleep(.3)
+                d.until(lambda s: s["settings"]["engine"] == engine)
             asked = [c["command"] for c in d.calls() if c.get("command", {}).get("engine")]
-            d.wait(lambda: d.state()["settings"]["engine"] == "local")
             d.event("error", code="no-key", fatal=False)
             reply = dict(id=ident, mode="translate", source="es", target="en", mic=False)
             state = d.event("config", engine="openai-live", request=1, **reply)
             self.assertEqual(state["settings"]["engine"], "local", asked)
             state = d.event("config", engine="local", request=2, **reply)
             self.assertEqual(state["settings"]["engine"], "local")
-            time.sleep(.5)
+            d.until(lambda s: not s["saving"])
             self.assertEqual(json.loads((d.work / "prefs").read_text())["engine"], "local")
             (d.work / "hold").unlink()
 
@@ -393,20 +416,20 @@ class Window(unittest.TestCase):
             d.click("Start")
             d.until(lambda s: s["phase"] == "listening")
             (d.work / "hold").touch()  # answer by hand
-            for keys in (["Down"] * 3, ["Up"]):
+            for engine, keys in (("local", ["Down"] * 3), ("google-live", ["Up"])):
                 d.click("engine")
                 d.keys(*keys, "Return")
-                time.sleep(.3)
-            self.assertEqual(d.state()["settings"]["engine"], "google-live")
+                self.assertFalse(d.until(lambda s: s["settings"]["engine"] == engine)["saving"])
+            self.assertEqual(json.loads(prefs.read_text())["engine"], "openai-live")
             reply = dict(id="2026-06-24_090000", engine="local", mode="translate", source="es",
                          target="en", mic=True)
             d.event("config", request=1, **reply)
             d.event("error", code="no-key", fatal=False)
             state = d.event("config", request=2, **reply)
             self.assertEqual(state["settings"]["engine"], "local")
-            d.wait(lambda: json.loads(prefs.read_text())["engine"] == "local")
-            time.sleep(.4)
+            d.until(lambda s: not s["saving"])
             self.assertEqual(json.loads(prefs.read_text())["engine"], "local")
+            self.assertNotIn("engine=google-live", str(d.calls()))
             (d.work / "hold").unlink()
 
     def test_engine_change_keeps_saved_languages_it_supports(self):
@@ -752,12 +775,18 @@ class Window(unittest.TestCase):
         with display("history") as d:
             d.keys("Tab", "Down", "Delete")
             d.wait(lambda: any(b["name"] == "Cancel" and b["focused"] for b in d.tools()))
-            d.keys("Return")
+            d.keys("Return", "Return")
+            d.until(lambda s: s["page"] == "archive")
             self.assertNotIn("delete", str(d.calls()))
-            d.keys("Delete", "Tab", "Return")
-            d.wait(lambda: "delete" in str(d.calls()))
+            self.assertEqual(d.calls()[-1]["args"][2], "2026-06-23_090000")
+        with display("history") as d:
+            d.keys("Tab", "Down", "Delete", "Tab", "Return", "Return")
+            d.until(lambda s: s["history"] == 5 and not s["fetching"])
+            self.assertTrue(any(b["name"] == "Delete" for b in d.tools()))
             self.assertEqual([c["args"] for c in d.calls() if "delete" in c.get("args", [])],
                              [["sessions", "delete", "2026-06-23_090000"]])
+            d.keys("Delete", "Tab", "Escape", "Return")
+            d.until(lambda s: s["page"] == "archive")
 
     def test_saved_session(self):
         with display("history", "820x550", theme="catppuccin") as d:

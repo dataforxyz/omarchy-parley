@@ -93,9 +93,10 @@ ShellRoot {
     function read() {
       const state = []
       scene.panes(panel.workspace, state)
-      return JSON.stringify({phase: backend.phase, loaded: !!panel.workspace,
+      return JSON.stringify({phase: backend.phase, busy: backend.busy, loaded: !!panel.workspace,
         count: backend.live.source.count, notes: backend.live.notes.count,
         problem: backend.problem, notice: backend.notice, settings: backend.settings,
+        saving: backend.writing || Object.keys(backend.dirty).length > 0,
         setup: panel.workspace && panel.workspace.setup, page: panel.workspace && panel.workspace.page, fetching: backend.fetching,
         history: backend.sessions.length, panes: state, safe: Data.neutral("<img a='a'>"),
         installed: backend.engine && backend.engine.available === null, progress: backend.localModels.downloaded,

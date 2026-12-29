@@ -203,6 +203,9 @@ elif args[0] == "sessions":
         if not rows and term:
             sys.exit(3)
 elif args[0] == "engine":
+    if (home / "busy").exists():
+        emit(event("error", code="already-running", fatal=True))
+        sys.exit(1)
     print("broken\n" + "x"*66000, flush=True)
     emit(event("unknown"))
     emit(event("segment", seg=1, side="source", track="them", text=[]))

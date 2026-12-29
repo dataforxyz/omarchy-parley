@@ -19,7 +19,7 @@ Item {
   // from the device and provider that are actually handling audio.
   property bool confirmed: false
   property bool savingAudio: false
-  property var pending: ({})  // for each setting, choices the engine has not answered
+  property var pending: []  // configuration requests awaiting a reply
   property int requests: 0
   readonly property var current: confirmed && active ? live.config : settings
   readonly property var receiving: engines.find(item => item.id === current.engine) || null
@@ -44,7 +44,6 @@ Item {
   // uses. `saved` is what the person chose. An agent or a script can change the
   // first for one call, and only the person's own choices reach the second.
   property var saved: Data.defaults
-  property var before: ({})  // saved values a pending choice would replace
   property bool writing: false
   property bool savingKey: false
   readonly property bool busy: starting || active
@@ -133,37 +132,39 @@ Item {
     change(values)
   }
 
-  function change(values) {
-    const next = Data.settings(Object.assign({}, settings, values))
-    const wanted = Object.assign({}, saved)
-    const patch = {}
-    for (let name of Object.keys(next)) {
-      const changed = next[name] !== settings[name]
-      if (!changed && !(name in values && next[name] !== saved[name])) continue
-      dirty[name] = wanted[name] = next[name]
-      if (changed && ["engine", "mode", "source", "target", "mic", "insights"].includes(name)) patch[name] = next[name]
-    }
-    if (active && !stopping && Object.keys(patch).length) {
-      for (const key of Object.keys(patch)) {
-        if (key === "insights") continue
-        pending[key] = (pending[key] || []).concat({value: patch[key], request: requests + 1})
-        if (!(key in before)) before[key] = saved[key]
-      }
-      engineProcess.write(JSON.stringify(Object.assign({cmd: "configure", request: ++requests}, patch)) + "\n")
-    }
-    saved = wanted
-    settings = next
+  function remember(values) {
+    if (!Object.keys(values).length) return
+    Object.assign(dirty, values)
+    saved = Object.assign({}, saved, values)
     saveTimer.restart()
   }
 
-  // Confirming Setup always writes the engine on screen, which also repairs
-  // a settings file that can no longer say which one was chosen.
+  function change(values) {
+    const next = Data.settings(Object.assign({}, settings, values))
+    const edits = {}, patch = {}
+    for (const k of Object.keys(next)) {
+      if (next[k] === settings[k]) {
+        if (!(k in values) || next[k] === saved[k] || pending.some(p => k in p)) continue
+      } else if (active && !stopping && ["engine", "mode", "source", "target", "mic", "insights"].includes(k)) {
+        patch[k] = next[k]
+        // Muting and Insights take effect immediately. Other choices can be refused.
+        if (k !== "insights" && !(k === "mic" && !next.mic)) continue
+      }
+      edits[k] = next[k]
+    }
+    if (Object.keys(patch).length) {
+      const command = Object.assign({cmd: "configure", request: ++requests}, patch)
+      pending.push(command)
+      engineProcess.write(JSON.stringify(command) + "\n")
+    }
+    remember(edits)
+    settings = next
+  }
+
+  // Writing the selected engine also repairs unreadable settings.
   function confirmSetup() {
-    dirty.engine = settings.engine
-    dirty.setupDone = true
-    saved = Object.assign({}, saved, {engine: settings.engine, setupDone: true})
+    remember({engine: settings.engine, setupDone: true})
     settings = Object.assign({}, settings, {setupDone: true})
-    saveTimer.restart()
   }
 
   Timer { id: saveTimer; interval: 180; onTriggered: service.flush() }
@@ -231,8 +232,6 @@ Item {
     if (!starting || active || engineProcess.running) return
     confirmed = false
     savingAudio = false
-    pending = ({})
-    before = ({})
     requests = 0
     active = true
     starting = false
@@ -264,9 +263,10 @@ Item {
     killTimeout.stop()
     active = false
     savingAudio = false
+    pending = []
     settings = saved
     stopping = false
-    if (failed && !ended) live.incomplete = true
+    if (failed && confirmed && !ended) live.incomplete = true
     if (failed && !problem) problem = "crashed"
     phase = failed || (problem && ended) ? "error" : "idle"
   }
@@ -323,31 +323,17 @@ Item {
     } else if (e.id !== sessionId || !confirmed) return
     live.accept(e)
     confirmed = true
-    // A mic-only acknowledgement may arrive while the provider change is
-    // still pending (or vice versa). Each reply names the request it answers.
-    const current = {}
-    const wanted = Object.assign({}, saved)
+    // Coalesced replies confirm only the last choice for each field. Never
+    // persist a refused provider, a temporary CLI edit, or an obsolete unmute.
+    const answered = {}, accepted = {}, current = {}
+    while (pending.length && pending[0].request <= e.request) Object.assign(answered, pending.shift())
     for (const k of ["engine", "mode", "source", "target", "mic"]) {
-      const asked = pending[k] || []
-      const last = asked[asked.length - 1]
-      if (last && last.value !== e[k]) {
-        const answered = asked.filter(ask => ask.request <= e.request)
-        const latest = answered[answered.length - 1]
-        // What the engine accepted is what a later refusal goes back to.
-        if (latest && latest.value === e[k]) before[k] = e[k]
-        if (answered.length < asked.length) {
-          pending[k] = asked.slice(answered.length)
-          continue
-        }
-        if (wanted[k] !== before[k]) dirty[k] = wanted[k] = before[k]
-      }
-      delete pending[k]
-      delete before[k]
-      current[k] = e[k]
+      if (answered[k] === e[k] && saved[k] !== e[k] && (k !== "mic" || settings.mic === e.mic))
+        accepted[k] = e[k]
+      if (!pending.some(p => k in p)) current[k] = e[k]
     }
-    saved = wanted
+    remember(accepted)
     settings = Data.settings(Object.assign({}, settings, current))
-    if (Object.keys(dirty).length) saveTimer.restart()
   }
 
   function receive(line) {
@@ -510,10 +496,12 @@ Item {
   }
 
   function removeSession(id, query) {
-    if (!Data.validId(id) || (active && sessionId === id)) return
+    if (fetching || !Data.validId(id) || (active && sessionId === id)) return
+    fetching = true
     if (speakers.running && speakers.session === id) speakers.cancel()
     run(["sessions", "delete", id], ok => {
       if (!ok) {
+        fetching = false
         problem = "history"
         return
       }

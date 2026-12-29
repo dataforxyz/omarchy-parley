@@ -11,13 +11,15 @@ ColumnLayout {
   property string removing: ""
   spacing: Style.spacing.lg
   readonly property var current: service.sessions[list.currentIndex]
+  readonly property bool ready: !delay.running && !service.fetching
   onVisibleChanged: if (!visible) delay.stop()
   function open(row) {
-    if (row && !removing && !delay.running && !service.fetching) service.readSession(row.id)
+    if (row && !removing && ready) service.readSession(row.id)
   }
   function cancelDelete() {
     removing = ""
-    list.forceActiveFocus()
+    // The list is a focus scope and would restore the last button.
+    if (list.currentItem) list.currentItem.forceActiveFocus()
   }
   function refresh() {
     removing = ""
@@ -56,10 +58,12 @@ ColumnLayout {
     Layout.fillWidth: true
     Layout.fillHeight: true
     model: history.service.sessions
+    onModelChanged: history.removing = ""
     keyNavigationEnabled: !history.removing
     stepHeight: Style.space(64)
     Keys.onReturnPressed: history.open(history.current)
-    Keys.onDeletePressed: if (!history.removing && currentItem && currentItem.canDelete) history.removing = currentItem.modelData.id
+    Keys.onEnterPressed: history.open(history.current)
+    Keys.onDeletePressed: if (history.ready && !history.removing && currentItem && currentItem.canDelete) history.removing = currentItem.modelData.id
     Label {
       anchors.centerIn: parent
       visible: !list.count
@@ -114,6 +118,7 @@ ColumnLayout {
         }
         Tool {
           id: remove
+          enabled: history.ready
           visible: entry.canDelete && (!history.removing || entry.confirm)
           activeFocusOnTab: entry.ListView.isCurrentItem
           Accessible.name: hint + " · " + entry.date
