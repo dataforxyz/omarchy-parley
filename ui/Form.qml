@@ -4,10 +4,11 @@ import qs.Ui as Ui
 
 Flickable {
   id: form
+  property alias scrollBar: bar
   clip: true
   boundsBehavior: Flickable.StopAtBounds
   Ui.WheelScroll { flickable: form }
-  Controls.ScrollBar.vertical: ScrollHandle {}
+  Controls.ScrollBar.vertical: ScrollHandle { id: bar }
 
   // Keep the focused row and its instructions together, including when a
   // test result wraps or a new field appears in a short tiled window.

@@ -55,6 +55,7 @@ ColumnLayout {
     }
     Tool {
       Layout.rowSpan: tests.dialog.narrow ? 1 : 3
+      Layout.maximumWidth: tests.width / 2
       fontSize: tests.dialog.narrow ? Style.font.bodySmall : Style.font.body
       label: tests.tr.t(row.running ? "cancel" : "audio." + row.kind + ".button")
       Accessible.description: info.text

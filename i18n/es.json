@@ -41,7 +41,7 @@
   "audio.speakers.button": "Reproducir tono",
   "audio.played": "¿Oíste el tono? Si no, revisa la salida y el volumen.",
   "audio.detected": "Se detectó sonido.",
-  "audio.captions": "Pulsa Ctrl+Espacio para detener los subtítulos antes de probar el audio.",
+  "audio.captions": "Detén los subtítulos con Ctrl+Espacio para probar.",
   "audio.busy": "Termina la otra prueba o llamada y vuelve a intentarlo.",
   "audio.monitor": "Esta entrada capta el audio del equipo. Elige un micrófono en los ajustes de sonido.",
   "audio.stopFirst": "Detén la prueba antes de iniciar los subtítulos.",

@@ -41,7 +41,7 @@
   "audio.speakers.button": "Play tone",
   "audio.played": "Did you hear the tone? If not, check the output and volume.",
   "audio.detected": "Sound detected.",
-  "audio.captions": "Press Ctrl+Space to stop captions before testing audio.",
+  "audio.captions": "Press Ctrl+Space to stop captions before testing.",
   "audio.busy": "Finish the other test or call, then try again.",
   "audio.monitor": "This input captures computer audio. Choose a microphone in Sound settings.",
   "audio.stopFirst": "Stop the test before starting captions.",

@@ -237,9 +237,11 @@ class Display:
 
 
 @contextmanager
-def display(scene="live", size="980x620", scale=1, theme="tokyo-night", language="en"):
+def display(scene="live", size="980x620", scale=1, theme="tokyo-night", language="en", font_size=None):
     with tempfile.TemporaryDirectory(prefix="parley-ui-") as path:
         d = Display(Path(path), scene, size, scale, theme, language)
+        if font_size:
+            (d.work / "home/.config/omarchy/shell.toml").write_text(f"[font]\nbase-size = {font_size}\n")
         try:
             d.start()
             yield d

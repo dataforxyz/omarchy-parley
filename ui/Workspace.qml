@@ -254,7 +254,7 @@ FocusScope {
         id: controls
         anchors.centerIn: parent
         width: parent.width - Style.space(20)
-        columnSpacing: Style.space(8)
+        columnSpacing: Style.space(workspace.cramped ? 3 : 8)
         rowSpacing: Style.space(4)
         RowLayout {
           Layout.row: 0
@@ -262,21 +262,25 @@ FocusScope {
           Layout.fillWidth: true
           spacing: Style.space(workspace.tiny ? 5 : 9)
           Tool {
-            iconText: workspace.service.busy ? "󰓛" : "󰐊"
+            iconText: workspace.cramped ? "" : workspace.service.busy ? "󰓛" : "󰐊"
             label: workspace.tr.t(workspace.service.busy ? "stop" : "start")
             active: true
             foreground: workspace.service.busy ? workspace.urgent : workspace.accent
-            horizontalPadding: Style.space(10)
+            horizontalPadding: Style.space(workspace.cramped ? 5 : 10)
             enabled: !workspace.service.stopping
             onClicked: workspace.toggle()
           }
           Label {
             visible: !workspace.cramped || !(workspace.recording || workspace.willRecord)
+            Layout.fillWidth: workspace.cramped
+            wrapMode: Text.Wrap
             text: workspace.tr.t(workspace.inHistory ? "history" : "state." + workspace.service.phase)
             font.bold: true
           }
           Label {
             visible: workspace.recording || workspace.willRecord
+            Layout.fillWidth: workspace.cramped
+            wrapMode: Text.Wrap
             color: workspace.recording ? workspace.urgent : workspace.ink
             font.bold: true
             text: workspace.recording ? "󰑊 " + workspace.tr.t(workspace.cramped ? "bar.recording" : "recording") : workspace.tr.t("willSave")
@@ -292,7 +296,7 @@ FocusScope {
               : workspace.tr.t("hourly").arg(Commons.I18n.formatNumber(workspace.hourly, 2))
             opacity: 0.9
           }
-          Item { Layout.fillWidth: true }
+          Item { visible: !workspace.cramped; Layout.fillWidth: true }
         }
         RowLayout {
           enabled: workspace.canConfigure

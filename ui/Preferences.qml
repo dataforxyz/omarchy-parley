@@ -13,7 +13,7 @@ Popup {
   readonly property bool narrow: width < Style.space(380)
   readonly property int gap: Style.space(shortForm ? 3 : 12)
   preferredWidth: 510
-  padding: Style.space(shortForm ? 8 : 16)
+  padding: Style.space(shortForm || narrow ? 6 : 16)
   height: Math.min(room, contentItem.implicitHeight + 2 * padding)
   onOpened: {
     service.audioCheck.results = {}
@@ -29,7 +29,7 @@ Popup {
     Layout.fillWidth: true
     implicitHeight: Style.space(prefs.shortForm ? 29 : 38)
     opacity: enabled ? 1 : 0.55
-    titleSize: Style.font.body
+    titleSize: prefs.narrow ? Style.font.caption : Style.font.body
     Accessible.role: Accessible.CheckBox
     Accessible.name: label
     Accessible.checkable: true
@@ -42,6 +42,14 @@ Popup {
     spacing: prefs.gap
     LayoutMirroring.enabled: Commons.I18n.rightToLeft
     LayoutMirroring.childrenInherit: true
+    // The tabs keep focus when recording disables all the audio tests.
+    Keys.onPressed: event => {
+      if (event.modifiers) return
+      if (event.key === Qt.Key_PageDown) form.scrollBar.increase()
+      else if (event.key === Qt.Key_PageUp) form.scrollBar.decrease()
+      else return
+      event.accepted = true
+    }
     PopupTabs {
       id: tabs
       popup: prefs
@@ -100,7 +108,7 @@ Popup {
                 text: prefs.tr.t(preview.modelData === "recording" ? "bar.recording" : "state." + preview.modelData)
                 horizontalAlignment: prefs.narrow ? Text.AlignHCenter : Text.AlignLeft
                 wrapMode: Text.Wrap
-                font.pixelSize: Style.font.bodySmall
+                font.pixelSize: prefs.narrow ? Style.font.caption : Style.font.bodySmall
                 Layout.fillWidth: true
               }
             }

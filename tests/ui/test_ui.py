@@ -170,6 +170,31 @@ class Window(unittest.TestCase):
             self.assertFalse(d.state()["settings"]["mic"] or (d.work / "prefs").exists())
             self.assertEqual({row["args"][0] for row in d.calls()}, {"settings", "engines", "test-audio"})
 
+    def test_audio_check_paging_with_large_text(self):
+        with display("recording", "420x260", language="es", font_size=22) as d:
+            def tone():
+                return next(b for b in d.tools() if b["name"] == "Reproducir tono")
+            self.assertTrue(all(0 < b["x"] < d.width for b in d.tools()))
+            d.keys("comma", ctrl=True)
+            d.keys("Right")
+            self.assertFalse(tone()["enabled"])
+            start = tone()["y"]
+            d.keys("Page_Down")
+            self.assertLess(tone()["y"], start)
+            d.keys("Page_Up")
+            self.assertAlmostEqual(tone()["y"], start)
+            d.keys("space", ctrl=True)
+            d.until(lambda s: not s["busy"])
+            d.keys("Tab", "Tab", "Tab", "Tab", "Tab", "Return")
+            d.wait(lambda: "¿Oíste el tono?" in " ".join(d.probe("labels")))
+            end = tone()["y"]
+            d.keys("Page_Up")
+            self.assertGreater(tone()["y"], end)
+            d.keys("Page_Down")
+            self.assertAlmostEqual(tone()["y"], end)
+            self.assertTrue(tone()["focused"])
+            self.assertEqual(d.calls().count({"args": ["test-audio", "speakers"]}), 1)
+
     def test_audio_check_cancellation(self):
         with display("empty") as d:
             (d.work / "hold").touch()
