@@ -38,6 +38,7 @@ Popup {
     Rule { Layout.fillWidth: true }
     ScrollList {
       id: list
+      Accessible.name: help.tr.t(help.shortcuts ? "shortcuts" : "guide")
       Layout.fillWidth: true
       Layout.fillHeight: true
       Layout.preferredHeight: contentHeight

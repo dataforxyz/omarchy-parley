@@ -8,6 +8,7 @@ ListView {
   property alias stepHeight: wheel.stepHeight
   clip: true
   activeFocusOnTab: true
+  Accessible.role: Accessible.List
   boundsBehavior: Flickable.StopAtBounds
   highlightMoveDuration: 0
   Ui.WheelScroll { id: wheel; flickable: list }

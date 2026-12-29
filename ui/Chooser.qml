@@ -26,6 +26,7 @@ Tool {
   leftAlign: true
   onClicked: desk.pick(button, kind)
   Label {
+    Accessible.ignored: true
     anchors.right: parent.right
     anchors.rightMargin: Style.space(button.desk.tiny ? 3 : 6)
     anchors.verticalCenter: parent.verticalCenter

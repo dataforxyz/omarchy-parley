@@ -58,6 +58,7 @@ ColumnLayout {
     Layout.fillWidth: true
     Layout.fillHeight: true
     model: history.service.sessions
+    Accessible.name: history.tr.t("history")
     onModelChanged: history.removing = ""
     keyNavigationEnabled: !history.removing
     stepHeight: Style.space(64)
@@ -76,6 +77,7 @@ ColumnLayout {
       readonly property bool confirm: history.removing === modelData.id
       readonly property bool canDelete: !modelData.live && !(history.service.active && history.service.sessionId === modelData.id)
       Accessible.role: Accessible.ListItem
+      Accessible.selected: ListView.isCurrentItem
       readonly property string preview: modelData.preview.slice(0, 300).replace(/\s+/g, " ")
       readonly property string date: history.desk.date(modelData.t)
       Accessible.name: date + " · " + preview
@@ -102,12 +104,14 @@ ColumnLayout {
           Label {
             width: parent.width
             text: entry.date
+            Accessible.ignored: true
             font.bold: true
             color: entry.confirm ? history.desk.urgent : history.desk.accent
           }
           Label {
             width: parent.width
             text: entry.confirm ? history.tr.t("confirmDelete") : entry.preview
+            Accessible.ignored: !entry.confirm
             font.pixelSize: Style.font.subtitle
           }
         }

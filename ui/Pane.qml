@@ -205,6 +205,7 @@ Item {
         iconText: "󰆏"
         visible: pane.stream.count > 0 && (!pane.narrow || pane.following || pane.archive)
         hint: pane.tr.t(pane.stream.truncated && !pane.archive ? "copyRecent" : "copyAll")
+        Accessible.name: hint + " · " + pane.title
         onClicked: pane.copy(true)
       }
       Tool {
@@ -287,6 +288,8 @@ Item {
       TextEdit {
         id: body
         enabled: false
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
         LayoutMirroring.enabled: false
         x: pane.margin + (Commons.I18n.rightToLeft ? 0 : paragraph.gutter)
         y: pane.speakers && !paragraph.inlineSpeaker ? Style.space(18) : 0

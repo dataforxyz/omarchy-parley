@@ -87,6 +87,7 @@ Popup {
       anchors.fill: parent
       anchors.topMargin: popup.fieldHeight
       model: popup.items
+      Accessible.name: popup.anchor ? popup.anchor.hint : ""
       Keys.onReturnPressed: popup.pick(currentIndex)
       Keys.onEnterPressed: popup.pick(currentIndex)
       Keys.onSpacePressed: popup.pick(currentIndex)
@@ -111,6 +112,7 @@ Popup {
           anchors.rightMargin: Style.space(12)
           Label {
             Layout.preferredWidth: Style.space(17)
+            Accessible.ignored: true
             text: row.modelData.id === popup.options[popup.kind] ? "󰄬" : ""
             color: Commons.Color.accent
           }
@@ -119,12 +121,14 @@ Popup {
             Label {
               width: parent.width
               text: row.modelData.name
+              Accessible.ignored: true
               font.pixelSize: Style.font.subtitle
             }
             Label {
               width: parent.width
               visible: !!row.modelData.note
               text: row.Accessible.description
+              Accessible.ignored: true
               opacity: 0.9
               wrapMode: Text.Wrap
               maximumLineCount: 2

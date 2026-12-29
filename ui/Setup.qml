@@ -79,6 +79,7 @@ Flickable {
     RowLayout {
       Label {
         text: "󰨖"
+        Accessible.ignored: true
         font.pixelSize: setup.shortForm ? Style.font.heading : Style.font.displayLarge
         color: Commons.Color.accent
       }
@@ -137,6 +138,7 @@ Flickable {
         maximumLength: 16384
         inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
         hint: setup.tr.t("keyHint").arg(setup.desk.provider(setup.engine))
+        Accessible.description: hint
         onAccepted: setup.submit()
       }
       Tool {

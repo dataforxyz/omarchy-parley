@@ -143,9 +143,8 @@ Item {
     const next = Data.settings(Object.assign({}, settings, values))
     const edits = {}, patch = {}
     for (const k of Object.keys(next)) {
-      if (next[k] === settings[k]) {
-        if (!(k in values) || next[k] === saved[k] || pending.some(p => k in p)) continue
-      } else if (active && !stopping && ["engine", "mode", "source", "target", "mic", "insights"].includes(k)) {
+      if (next[k] === settings[k] && (!(k in values) || next[k] === saved[k] || pending.some(p => k in p))) continue
+      if (active && !stopping && ["engine", "mode", "source", "target", "mic", "insights"].includes(k)) {
         patch[k] = next[k]
         // Muting and Insights take effect immediately. Other choices can be refused.
         if (k !== "insights" && !(k === "mic" && !next.mic)) continue
@@ -327,8 +326,9 @@ Item {
     // persist a refused provider, a temporary CLI edit, or an obsolete unmute.
     const answered = {}, accepted = {}, current = {}
     while (pending.length && pending[0].request <= e.request) Object.assign(answered, pending.shift())
+    const engineAccepted = !answered.engine || answered.engine === e.engine
     for (const k of ["engine", "mode", "source", "target", "mic"]) {
-      if (answered[k] === e[k] && saved[k] !== e[k] && (k !== "mic" || settings.mic === e.mic))
+      if (engineAccepted && answered[k] === e[k] && saved[k] !== e[k] && (k !== "mic" || settings.mic === e.mic))
         accepted[k] = e[k]
       if (!pending.some(p => k in p)) current[k] = e[k]
     }

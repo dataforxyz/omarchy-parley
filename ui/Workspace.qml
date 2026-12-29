@@ -46,6 +46,7 @@ FocusScope {
   readonly property real popupInset: recording ? Style.space(44) : 0
   readonly property bool compact: width < Style.space(recording || willRecord ? 1040 : 920)
   readonly property bool tiny: width < Style.space(580)
+  readonly property bool showUsage: !inHistory && !(tiny && (recording || willRecord))
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: readable(Commons.Color.accent)
   readonly property color urgent: readable(Commons.Color.urgent)
@@ -241,7 +242,7 @@ FocusScope {
           Layout.row: 0
           Layout.column: 0
           Layout.fillWidth: true
-          spacing: Style.space(9)
+          spacing: Style.space(workspace.tiny ? 5 : 9)
           Tool {
             iconText: workspace.service.busy ? "󰓛" : "󰐊"
             label: workspace.tr.t(workspace.service.busy ? "stop" : "start")
@@ -254,7 +255,6 @@ FocusScope {
           Label {
             text: workspace.tr.t(workspace.inHistory ? "history" : "state." + workspace.service.phase)
             font.bold: true
-            Layout.minimumWidth: 0
           }
           Label {
             visible: workspace.recording || workspace.willRecord
@@ -263,12 +263,11 @@ FocusScope {
             text: workspace.recording ? "󰑊 " + workspace.tr.t("recording") : workspace.tr.t("willSave")
           }
           Label {
-            visible: !workspace.inHistory && (workspace.service.active || workspace.service.elapsed > 0)
+            visible: workspace.showUsage && (workspace.service.active || workspace.service.elapsed > 0)
             text: workspace.duration(workspace.service.elapsed)
           }
           Label {
-            visible: !workspace.inHistory && !(workspace.tiny && (workspace.recording || workspace.willRecord)) &&
-                     (Number.isFinite(workspace.service.cost) || workspace.hourly > 0)
+            visible: workspace.showUsage && (Number.isFinite(workspace.service.cost) || workspace.hourly > 0)
             text: Number.isFinite(workspace.service.cost)
               ? workspace.tr.t("spent").arg(Commons.I18n.formatNumber(workspace.service.cost, 2))
               : workspace.tr.t("hourly").arg(Commons.I18n.formatNumber(workspace.hourly, 2))
@@ -411,6 +410,7 @@ FocusScope {
       spacing: Style.space(4)
       Label {
         text: !workspace.inHistory && workspace.receiving && workspace.receiving.leaves ? "󰅟" : "󰌾"
+        Accessible.ignored: true
         font.pixelSize: Style.font.icon
       }
       ColumnLayout {

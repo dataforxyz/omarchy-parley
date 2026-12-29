@@ -33,7 +33,8 @@ def engine_info(name, label, provider, rate, captions):
                 source_modes=["transcribe"] if name.endswith("-live") else ["translate", "transcribe"],
                 cost_per_hour={"translate": rate, "transcribe": captions}, provider=provider,
                 key=key if provider else None, leaves_computer=bool(provider),
-                rate=24000, notes=[], sources=["auto", *langs], targets=langs)
+                rate=24000, notes=[], sources=["auto", *langs],
+                targets=["fr"] if name == "google-live" and (home / "only-fr").exists() else langs)
 
 
 lines = [

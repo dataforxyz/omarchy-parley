@@ -167,7 +167,8 @@ class Window(unittest.TestCase):
             self.assertEqual("", d.event("state", state="listening")["problem"])
 
     def test_alerts_leave_room_for_captions(self):
-        with display("live", "420x260", language="es") as d:
+        with display("recording", "420x260", language="es") as d:
+            d.event("recording", on=False)
             d.event("error", code="audio-not-saved", fatal=False)
             d.event("state", state="reconnecting", code="network")
             d.event("error", code="missed", fatal=False)
@@ -175,6 +176,10 @@ class Window(unittest.TestCase):
             self.assertTrue(any(b["name"] == "Detener" for b in d.tools()))
             for p in d.state()["panes"]:
                 self.assertGreaterEqual(p["y"] + p["height"] - p["top"], 20)
+            d.event("state", state="listening")
+            d.keys("space", ctrl=True)
+            d.until(lambda s: not s["busy"])
+            self.assertTrue(all(0 < b["x"] < 420 for b in d.tools()))
 
     def test_regression_order(self):
         with display("order") as d:
@@ -352,18 +357,20 @@ class Window(unittest.TestCase):
     def test_refusal_restores_the_saved_choice_not_a_temporary_one(self):
         with display("empty") as d:
             (d.work / "installed").touch()
+            (d.work / "only-fr").touch()  # the requested engine requires the temporary target
             prefs = d.work / "prefs"
             prefs.write_text(json.dumps({"engine": "local"}))
             d.click("Start")
             d.until(lambda s: s["phase"] == "listening" and s["settings"]["engine"] == "local")
-            d.event("config", id="2026-06-24_090000", engine="openai-live", mode="transcribe",
+            d.event("config", id="2026-06-24_090000", engine="openai-live", mode="translate",
                     source="es", target="fr", mic=False, saveAudio=False)
-            (d.work / "refuse").write_text(json.dumps({"engine": "openai-live"}))
+            (d.work / "refuse").write_text(json.dumps({"engine": "openai-live", "target": "fr"}))
             d.click("engine")
             d.keys("Down", "Down", "Return")
             d.until(lambda s: s["problem"] == "no-key" and s["settings"]["engine"] == "openai-live")
             d.click("Stop")
-            d.until(lambda s: s["settings"]["engine"] == "local" and not s["saving"])
+            state = d.until(lambda s: s["settings"]["engine"] == "local" and not s["saving"])
+            self.assertEqual(state["settings"]["target"], "en")
             self.assertEqual(json.loads(prefs.read_text())["engine"], "local")
             self.assertFalse(any(c.get("args", [])[:2] == ["settings", "set"] for c in d.calls()))
 
