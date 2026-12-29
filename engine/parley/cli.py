@@ -208,7 +208,6 @@ def main():
         cmd.set_defaults(func=func)
         return cmd
 
-    parser.set_defaults(json=False, interrupt_exit=1)
     add("open", _summon, "open or focus the Parley window")
     add("start", _summon, "open Parley and start captions")
     add("stop", _control, "stop listening")
@@ -242,11 +241,14 @@ def main():
     for module in (agent, localsetup, speakers):
         module.add_commands(commands)
 
-    args = parser.parse_args()
+    args = argparse.Namespace(json=False, interrupt_exit=1)
     try:
-        status = args.func(args)
-        sys.stdout.flush()
-        return status
+        try:
+            parser.parse_args(namespace=args)
+            return args.func(args)
+        finally:
+            if sys.stdout:  # A launcher may have closed fd 1. Help exits during parsing.
+                sys.stdout.flush()
     except BrokenPipeError:
         # The reader has gone away. Don't flush into the closed pipe again at exit.
         with open(os.devnull, "w") as sink:

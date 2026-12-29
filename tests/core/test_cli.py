@@ -56,6 +56,14 @@ class Cli(PrivateHome, unittest.TestCase):
         result = self.cli(CLI, "key", "set", "example", secret, code=2)
         self.assertNotIn(secret.encode(), result.stdout + result.stderr)
 
+    def test_closed_output(self):
+        self.cli("sh", "-c", 'exec "$@" >&-', "sh", CLI, "settings", "set", "textSize=23")
+        self.cli("sh", "-c", 'exec "$@" >&-', "sh", CLI, "stop", code=3)
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as pipe:
+            subprocess.run([CLI, "--help"], stdout=pipe, check=True, timeout=10)
+
     def test_engines(self):
         self.script("secret-tool", "echo test-secret-value")
         result = self.cli(sys.executable, SCRIPTED, "key", "engines", "--json")
