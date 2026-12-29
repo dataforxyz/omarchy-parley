@@ -215,7 +215,7 @@ def main():
     add("search", _sessions, saved).add_argument("text")
     add("show", _sessions, saved).add_argument("id")
     add("delete", _sessions, saved).add_argument("ids", nargs="+")
-    for module in ("parley.agent", "parley.localsetup"):
+    for module in ("parley.agent", "parley.localsetup", "parley.speakers"):
         if importlib.util.find_spec(module):
             importlib.import_module(module).add_commands(commands)
 
