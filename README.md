@@ -28,10 +28,10 @@ Hiding the icon keeps Parley enabled and preserves its place. Turn it back on in
 Choose **Test audio** before a call, even without an API key or a model. The tests use the default sound devices. Nothing is uploaded or saved.
 
 - **Test playback** checks for computer audio for four seconds. Play a video while the meter is visible.
-- **Test mic** listens for three seconds. Check **Play my voice back once** to hear the sample after capture stops. This leaves your microphone preference for calls unchanged.
+- **Test mic** listens for three seconds. If the input captures computer audio, choose a microphone in Sound settings. Check **Play my voice back once** to hear the sample after capture stops. Your mic preference for calls stays the same.
 - **Play tone** sends a short, quiet beep to your speakers or headphones. If you hear nothing, check the output and volume in Sound settings.
 
-To stop a test, choose **Cancel**, press **Ctrl+Space** or leave the tab. Tests and captions cannot run together.
+To stop a running test, choose **Cancel**, press **Ctrl+Space** or leave the tab. If another Parley test or call is using audio, finish it where you started it and try again.
 
 ## Pick an engine
 

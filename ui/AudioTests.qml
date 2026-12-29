@@ -18,12 +18,12 @@ ColumnLayout {
   Label {
     Layout.fillWidth: true
     wrapMode: Text.Wrap
-    text: tests.tr.t(tests.dialog.service.busy ? "audio.busy" :
+    text: tests.tr.t(tests.dialog.service.busy ? "audio.captions" :
         tests.check.running && tests.dialog.service.notice === "audio.stopFirst" ? "audio.stopFirst" : "audio.private")
     color: tests.dialog.desk.accent
   }
 
-  component Check: RowLayout {
+  component Check: GridLayout {
     id: row
     required property string kind
     required property string icon
@@ -35,46 +35,26 @@ ColumnLayout {
       if (result === "quiet") return kind + ".quiet"
       return result || kind + ".hint"
     }
-    spacing: Style.space(10)
+    columns: tests.dialog.narrow ? 2 : 3
+    columnSpacing: Style.space(10)
+    rowSpacing: tests.dialog.shortForm ? 0 : Style.space(2)
     Label {
       visible: !tests.dialog.narrow
+      Layout.rowSpan: 3
       text: row.icon
       font.pixelSize: Style.font.icon
       color: row.running ? tests.dialog.desk.accent : tests.dialog.desk.ink
       Accessible.ignored: true
     }
-    ColumnLayout {
-      spacing: Style.space(2)
+    Label {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
-      Label {
-        Layout.fillWidth: true
-        wrapMode: Text.Wrap
-        text: tests.tr.t(row.kind === "mic" ? "microphone" : "audio." + row.kind)
-        font.bold: true
-      }
-      Label {
-        id: info
-        Layout.fillWidth: true
-        text: tests.tr.t("audio." + row.message)
-        wrapMode: Text.Wrap
-        font.pixelSize: Style.font.bodySmall
-        color: row.running || ["detected", "played"].includes(row.result) ? tests.dialog.desk.accent : tests.dialog.desk.ink
-      }
-      Rectangle {
-        visible: row.running && !tests.check.playing && row.kind !== "speakers"
-        Layout.fillWidth: true
-        implicitHeight: Style.space(5)
-        color: Util.alpha(tests.dialog.desk.ink, 0.2)
-        Rectangle {
-          height: parent.height
-          width: parent.width * tests.check.level
-          color: tests.dialog.desk.accent
-          Behavior on width { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
-        }
-      }
+      wrapMode: Text.Wrap
+      text: tests.tr.t(row.kind === "mic" ? "microphone" : "audio." + row.kind)
+      font.bold: true
     }
     Tool {
+      Layout.rowSpan: tests.dialog.narrow ? 1 : 3
       fontSize: tests.dialog.narrow ? Style.font.bodySmall : Style.font.body
       label: tests.tr.t(row.running ? "cancel" : "audio." + row.kind + ".button")
       Accessible.description: info.text
@@ -83,17 +63,38 @@ ColumnLayout {
       enabled: !tests.dialog.service.busy && (!tests.check.running || row.running)
       onClicked: row.running ? tests.check.cancel() : tests.check.test(row.kind, row.kind === "mic" && tests.replay)
     }
+    Label {
+      id: info
+      Layout.columnSpan: tests.dialog.narrow ? 2 : 1
+      Layout.fillWidth: true
+      text: tests.tr.t("audio." + row.message)
+      wrapMode: Text.Wrap
+      font.pixelSize: Style.font.bodySmall
+      color: row.running || ["detected", "played"].includes(row.result) ? tests.dialog.desk.accent : tests.dialog.desk.ink
+    }
+    Rectangle {
+      visible: row.running && !tests.check.playing && row.kind !== "speakers"
+      Layout.columnSpan: tests.dialog.narrow ? 2 : 1
+      Layout.fillWidth: true
+      implicitHeight: Style.space(5)
+      color: Util.alpha(tests.dialog.desk.ink, 0.2)
+      Rectangle {
+        height: parent.height
+        width: parent.width * tests.check.level
+        color: tests.dialog.desk.accent
+        Behavior on width { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
+      }
+    }
   }
 
   Check { kind: "output"; icon: "󰍹" }
   Rule { Layout.fillWidth: true }
   Check { kind: "mic"; icon: "󰍬" }
-  Tool {
+  CheckTool {
     Layout.leftMargin: tests.dialog.narrow ? 0 : Style.space(22)
     Layout.minimumWidth: 0
     Layout.fillWidth: tests.dialog.narrow
     label: tests.tr.t("audio.replay")
-    checkable: true
     selected: tests.replay
     iconText: selected ? "󰄲" : "󰄱"
     enabled: !tests.dialog.service.busy && !tests.check.running

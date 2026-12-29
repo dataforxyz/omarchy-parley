@@ -35,6 +35,7 @@ Popup {
     Accessible.checkable: true
     Accessible.checked: checked
     Accessible.onPressAction: if (enabled) clicked()
+    Accessible.onToggleAction: Accessible.pressAction()
   }
 
   contentItem: ColumnLayout {

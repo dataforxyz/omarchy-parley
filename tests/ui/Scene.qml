@@ -64,6 +64,7 @@ ShellRoot {
     if (item.hint !== undefined) {
       const point = item.mapToItem(panel.workspace, item.width / 2, item.height / 2)
       result.push({name: item.kind || item.hint || item.label, x: point.x, y: point.y,
+                   description: item.Accessible.description, checked: item.Accessible.checked,
                    active: item.active, label: item.label, enabled: item.enabled, focused: item.activeFocus})
     }
     for (let child of item.children || []) controls(child, result)
@@ -98,6 +99,7 @@ ShellRoot {
           if (command === "again") panel.open('{"action":"start"}')
           if (command === "open") panel.open("{}")
           if (command === "settings") panel.open('{"action":"settings"}')
+          if (command === "toggle") panel.workspace.Window.window.activeFocusItem.Accessible.toggleAction()
           if (command === "clearBar") indicator.bar.transparent = true
           if (command === "removeBar") indicator.bar = null
           if (command === "update") probe.update()

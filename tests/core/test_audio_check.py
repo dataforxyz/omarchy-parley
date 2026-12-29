@@ -1,4 +1,6 @@
 import json
+import os
+import select
 import subprocess
 import threading
 import unittest
@@ -108,8 +110,42 @@ class AudioChecks(PrivateAudio, unittest.TestCase):
             {"type": "done", "result": "played"},
         ])
 
+    def test_cancelling_device_lookup_stops_pactl(self):
+        self.script("pactl", 'echo $$ > "$HOME/lookup"; exec sleep 6')
+        process = self.start_test("speakers")
+        lookup = self.root / "lookup"
+        pid = self.wait_for(lambda: lookup.exists() and lookup.read_text())
+        child = os.pidfd_open(int(pid))
+        self.addCleanup(os.close, child)
+        process.terminate()
+        process.communicate(timeout=2)
+        self.assertTrue(select.select([child], [], [], 1)[0], "pactl outlived cancellation")
+
 
 class CheckErrors(PrivateHome, unittest.TestCase):
+    def test_mic_checks_source_type_before_capture_or_replay(self):
+        self.script("parec", 'touch "$HOME/capture"; yes signal | head -c 144000')
+        self.script("paplay", 'touch "$HOME/playback"; cat >/dev/null')
+        self.script("pactl", """case "$1" in
+            get-default-source) cat "$HOME/input" ;;
+            get-default-sink) echo desk ;;
+            -f) echo '[{"name":"desk.monitor","monitor_source":"desk"},
+                       {"name":"loopback","monitor_source":"headphones"},
+                       {"name":"voice.monitor","monitor_source":""}]' ;;
+        esac""")
+        source = self.root / "input"
+        for name, code in (("desk.monitor", "monitor"), ("loopback", "monitor"), ("gone", "unavailable")):
+            source.write_text(name)
+            for flags in ([], ["--playback"]):
+                result = subprocess.run([CLI, "test-audio", "mic", *flags, "--json"],
+                                        capture_output=True, text=True, timeout=3)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(json.loads(result.stdout), dict(type="error", result=code, code=code))
+        self.assertFalse((self.root / "capture").exists() or (self.root / "playback").exists())
+        source.write_text("voice.monitor")
+        result = subprocess.check_output([CLI, "test-audio", "mic", "--json"], timeout=3)
+        self.assertEqual(json.loads(result.splitlines()[-1])["result"], "detected")
+
     def test_active_caption_lock_returns_busy_without_audio_processes(self):
         with paths.audio_lock():
             result = subprocess.run([CLI, "test-audio", "output", "--json"],

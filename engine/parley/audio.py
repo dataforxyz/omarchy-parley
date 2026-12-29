@@ -44,10 +44,12 @@ _SILENCE = 32
 
 
 @asynccontextmanager
-async def _process(*command, playback=False):
+async def _child(program, *args):
+    playback = program == "paplay"
     pipe, null = asyncio.subprocess.PIPE, asyncio.subprocess.DEVNULL
     proc = await asyncio.create_subprocess_exec(
-        *command, stdin=pipe if playback else null, stdout=null if playback else pipe, stderr=null)
+        sys.executable, "-IBS", __file__, str(os.getpid()), program, *args,
+        stdin=pipe if playback else null, stdout=null if playback else pipe, stderr=null)
     try:
         yield proc
     finally:
@@ -59,19 +61,19 @@ async def _process(*command, playback=False):
             await proc.communicate()
 
 
+async def pactl(*args):
+    async with _child("pactl", *args) as proc, asyncio.timeout(2):
+        data, _ = await proc.communicate()
+    if proc.returncode:
+        raise OSError("device query failed")
+    return os.fsdecode(data).strip()
+
+
 async def default_device(track):
-    command = "get-default-source" if track == "me" else "get-default-sink"
-    async with _process("pactl", command) as proc:
-        async with asyncio.timeout(2):
-            data, _ = await proc.communicate()
-    name = os.fsdecode(data).strip()
-    if not name or name.startswith("@DEFAULT_") or proc.returncode:
+    name = await pactl("get-default-source" if track == "me" else "get-default-sink")
+    if not name or name.startswith("@DEFAULT_"):
         raise OSError("no device")
     return name + ".monitor" if track == "them" else name
-
-
-def _child(*args):
-    return _process(sys.executable, "-IBS", __file__, str(os.getpid()), *args, playback=args[0] == "paplay")
 
 
 async def _watch(changed):

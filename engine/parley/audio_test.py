@@ -17,6 +17,18 @@ def _tone():
                        for i in range(count))).tobytes()
 
 
+async def _is_monitor(name):
+    # A virtual input can also end in .monitor. Prefer the server's mapping.
+    try:
+        sources = json.loads(await audio.pactl("-f", "json", "list", "sources"))
+        monitors = {s["name"]: s["monitor_source"] for s in sources}
+        return bool(monitors[name])
+    except (OSError, ValueError, KeyError, TypeError):
+        if name.endswith(".monitor"):
+            return True
+        raise OSError("unknown input") from None
+
+
 async def _check(args):
     def progress(**fields):
         if args.json:
@@ -34,10 +46,11 @@ async def _check(args):
     if speakers:
         sample = _tone()
     else:
-        track = "me" if mic else "them"
+        device = await audio.default_device("me" if mic else "them")
+        if mic and await _is_monitor(device):
+            return "monitor"
         frames, peak = bytearray(), 0
         duration = 3 if mic else 4
-        device = await audio.default_device(track)
         async with audio.stream(device) as proc, asyncio.timeout(duration + 3):
             for _ in range(duration * 10):
                 block = await proc.stdout.readexactly(audio.RATE // 10 * 2)
@@ -82,7 +95,8 @@ def run(args):
             "detected": "Sound detected.",
             "quiet": "No sound detected. Check the default device and volume.",
             "played": "Playback finished. If you heard nothing, check the output and volume.",
-            "busy": "Stop captions or the other audio test first.",
+            "busy": "Finish the other test or call, then try again.",
+            "monitor": "The default input captures computer audio. Choose a microphone in Sound settings.",
             "unavailable": "Check the default audio device and libpulse tools.",
             "playback-failed": "Sound detected, but playback failed. Check the output device.",
         }[result])

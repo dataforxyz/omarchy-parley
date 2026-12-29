@@ -113,7 +113,9 @@ Every read command in `bin/parley` takes `--json`. Exit codes are 0 for success,
 
 `cli.py` dispatches commands. `agent.py`, `localsetup.py` and `speakers.py` register theirs with `add_commands(subparsers)`.
 
-Audio tests share the engine lock. They use no caption engine, key or session files. Only an explicit replay buffers the mic sample in memory and it closes capture before playback through `paplay`. With `--json`, one line per event reports `type=progress` with a normalized RMS `level` or `playing=true`, then `type=done` with `result` of `detected`, `quiet` or `played`. Failures emit `type=error` with `code` and `result` of `busy`, `unavailable` or `playback-failed`. A successful playback only confirms the stream finished.
+Audio tests share the engine lock. They use no caption engine, key or session files. The mic test rejects a playback monitor before capture. Only explicit replay buffers the mic sample in memory. Capture closes before playback through `paplay`.
+
+With `--json`, one line per event reports `type=progress` with a normalized RMS `level` or `playing=true`, then `type=done` with `result` of `detected`, `quiet` or `played`. Failures emit `type=error` with matching `code` and `result` of `busy` (another test or call), `monitor` (choose a microphone), `unavailable` or `playback-failed`. A successful playback only confirms the stream finished.
 
 ## Shapes shared between modules
 

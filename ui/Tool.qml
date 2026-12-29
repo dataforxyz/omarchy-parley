@@ -4,7 +4,6 @@ import qs.Commons
 import "Data.js" as Data
 
 Ui.Button {
-  property bool checkable: false
   property string label: ""
   property string hint: ""
   focusable: true
@@ -14,9 +13,7 @@ Ui.Button {
   text: Data.neutral(label)
   tooltipText: Data.neutral(hint)
   opacity: enabled ? 1 : 0.45
-  Accessible.role: checkable ? Accessible.CheckBox : Accessible.Button
-  Accessible.checkable: checkable
-  Accessible.checked: checkable && (active || selected)
+  Accessible.role: Accessible.Button
   Accessible.name: hint || label
   Accessible.onPressAction: if (enabled) clicked()
 }

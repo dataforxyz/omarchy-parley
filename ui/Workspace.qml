@@ -110,10 +110,12 @@ FocusScope {
   function pick(button, kind) { picker.show(button, kind) }
   function rename(number) { names.edit(number) }
   function showHelp() { help.open() }
-  function showSettings() {
-    if (picker.visible || identify.visible || names.visible) return
+  function showSettings(toggle = false) {
+    if (identify.visible || names.visible) return
+    picker.close()
     help.close()
-    if (!preferences.visible) preferences.open()
+    if (toggle && preferences.visible) preferences.close()
+    else if (!preferences.visible) preferences.open()
   }
   function goLive() {
     identify.close()
@@ -163,14 +165,7 @@ FocusScope {
     autoRepeat: false
   }
   WindowKey { sequence: "Ctrl+W"; onActivated: workspace.dismiss() }
-  WindowKey {
-    sequence: "Ctrl+,"
-    onActivated: {
-      picker.close()
-      if (preferences.visible) preferences.close()
-      else workspace.showSettings()
-    }
-  }
+  WindowKey { sequence: "Ctrl+,"; onActivated: workspace.showSettings(true) }
   WindowKey {
     sequence: "F1"
     onActivated: {
@@ -483,10 +478,9 @@ FocusScope {
           hint: workspace.tr.t("connect")
           onClicked: workspace.service.connectAgent()
         }
-        Tool {
+        CheckTool {
           label: workspace.tiny ? "" : workspace.tr.t("insights")
           iconText: workspace.tiny ? "󰌵" : ""
-          checkable: true
           selected: workspace.settings.insights
           Accessible.name: workspace.tr.t("insights")
           hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")

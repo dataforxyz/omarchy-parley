@@ -21,7 +21,7 @@ Job {
   onFinished: success => {
     if (service.notice === "audio.stopFirst") service.notice = ""
     const result = success ? completed.result : error
-    const allowed = success ? ["detected", "quiet", "played"] : ["busy", "playback-failed"]
+    const allowed = success ? ["detected", "quiet", "played"] : ["busy", "monitor", "playback-failed"]
     const code = allowed.includes(result) ? result : "unavailable"
     results = Object.assign({}, results, {[kind]: cancelled ? "" : code})
   }

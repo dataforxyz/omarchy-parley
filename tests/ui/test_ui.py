@@ -103,6 +103,7 @@ class Window(unittest.TestCase):
             d.keys("comma", ctrl=True)
             d.keys("Right")
             self.assertTrue(any(b["name"] == "Test mic" and not b["enabled"] for b in d.tools()))
+            self.assertIn("Ctrl+Space to stop captions", " ".join(d.probe("labels")))
             d.keys("space", ctrl=True)
             d.until(lambda s: not s["busy"])
 
@@ -114,6 +115,20 @@ class Window(unittest.TestCase):
             d.probe("removeBar")
             self.assertIn("Add Parley to the bar in Omarchy to show its icon.", d.probe("labels"))
             self.assertFalse(next(b["enabled"] for b in d.tools() if b["name"] == "Show bar icon"))
+
+    def test_settings_accessible_toggle_changes_the_actual_choice(self):
+        with display("empty") as d:
+            d.probe("settings")
+            d.keys("Tab", "Tab", "Tab")
+            d.probe("toggle")
+            d.until(lambda s: not s["icon"])
+            d.click("Test audio")
+            d.keys("Tab", "Tab", "Tab", "Tab", "space")
+            self.assertTrue(any(b["name"] == "Play my voice back once" and b["checked"] for b in d.tools()))
+            d.probe("toggle")
+            d.click("Test mic")
+            d.until(lambda s: not s["testing"])
+            self.assertEqual(["test-audio", "mic"], d.calls()[-1]["args"])
 
     def test_settings_bar_keeps_recording_and_call_state(self):
         with display("empty") as d:
@@ -174,14 +189,19 @@ class Window(unittest.TestCase):
 
     def test_audio_check_errors_and_leaving_the_tab(self):
         with display("empty") as d:
+            d.click("engine")
             d.probe("settings")
+            self.assertIn("Test audio", [b["name"] for b in d.tools()])
             d.click("Test audio")
-            for code, hint in (("playback-failed", "Check your output"), ("unexpected", "Device unavailable")):
+            for code, hint in (("busy", "other test or call"), ("monitor", "Choose a microphone"),
+                               ("playback-failed", "Check your output"), ("unexpected", "Device unavailable")):
                 (d.work / "fail").write_text(code)
                 d.click("Play my voice back once")
                 d.click("Test mic")
                 d.until(lambda s: not s["testing"])
-                self.assertIn(hint, " ".join(d.probe("labels")))
+                message = next(b["description"] for b in d.tools() if b["name"] == "Test mic")
+                self.assertIn(hint, message)
+                self.assertNotIn("Ctrl+Space", message)
             (d.work / "hold").touch()
             d.click("Test mic")
             d.until(lambda s: s["testing"])

@@ -156,8 +156,7 @@ Form {
     }
     ChoicePair { desk: setup.desk; languages: true }
     RowLayout {
-      Tool {
-        checkable: true
+      CheckTool {
         label: setup.tr.t("saveAudio")
         selected: setup.service.settings.saveAudio
         onClicked: setup.service.change({saveAudio: !setup.service.settings.saveAudio})

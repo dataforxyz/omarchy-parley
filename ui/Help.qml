@@ -7,6 +7,7 @@ Popup {
   id: help
   property alias shortcuts: tabs.second
   preferredWidth: 530
+  padding: Style.space(room < Style.space(350) ? 8 : 14)
   height: Math.min(room, contentItem.implicitHeight + 2 * padding)
   onOpened: list.forceActiveFocus()
   onShortcutsChanged: {
@@ -49,10 +50,10 @@ Popup {
       delegate: GridLayout {
         required property var modelData
         width: list.width - (list.scrollBar.visible ? list.scrollBar.width : 0)
-        columns: help.shortcuts ? 2 : 1
+        columns: help.shortcuts && width >= Style.space(330) ? 2 : 1
         rowSpacing: Style.space(3)
         Label {
-          Layout.preferredWidth: help.shortcuts ? Style.space(146) : implicitWidth
+          Layout.preferredWidth: parent.columns === 2 ? Style.space(146) : implicitWidth
           text: help.shortcuts ? parent.modelData[0] : help.tr.t(parent.modelData[0])
           color: help.desk.accent
           font.bold: !help.shortcuts
