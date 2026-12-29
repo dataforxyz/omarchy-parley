@@ -86,21 +86,17 @@ Form {
         onClicked: setup.desk.setup = false
       }
     }
-    Label {
-      Layout.fillWidth: true
+    Paragraph {
       visible: !setup.shortForm
       text: setup.tr.t("intro")
-      wrapMode: Text.Wrap
       font.pixelSize: Style.font.subtitle
     }
     ChoicePair {
       desk: setup.desk
       enabled: !setup.service.localModels.running && !setup.service.savingKey
     }
-    Label {
-      Layout.fillWidth: true
+    Paragraph {
       text: setup.engine ? setup.desk.engineSummary(setup.engine) : ""
-      wrapMode: Text.Wrap
       color: setup.desk.accent
     }
     RowLayout {
@@ -136,18 +132,14 @@ Form {
         onClicked: Qt.openUrlExternally(setup.keyPage)
       }
     }
-    Label {
+    Paragraph {
       visible: setup.keyVisible && (!setup.shortForm || (setup.engine && setup.engine.key === "unavailable"))
       text: setup.tr.t(setup.engine && setup.engine.key === "unavailable" ? "error.keyring" : "keyring")
-      Layout.fillWidth: true
-      wrapMode: Text.Wrap
       opacity: 0.9
     }
-    Label {
+    Paragraph {
       visible: !!setup.engine && setup.engine.provider === "google"
-      Layout.fillWidth: true
       text: setup.tr.t("googleFree")
-      wrapMode: Text.Wrap
     }
     ModelControls {
       visible: setup.local
@@ -166,11 +158,9 @@ Form {
         trackHeight: Style.space(16)
         onToggled: setup.service.change({saveAudio: !checked})
       }
-      Label {
-        Layout.fillWidth: true
+      Paragraph {
         text: setup.tr.t("consent")
         font.pixelSize: Style.font.bodySmall
-        wrapMode: Text.Wrap
         opacity: 0.86
       }
     }

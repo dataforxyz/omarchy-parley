@@ -7,7 +7,7 @@ Ui.Button {
   property string label: ""
   property string hint: ""
   focusable: true
-  horizontalPadding: Style.space(7)
+  horizontalPadding: Style.space(!label && Window.width < Style.space(300) ? 3 : 7)
   verticalPadding: Style.space(4)
   implicitHeight: Style.spacing.controlHeight
   text: Data.neutral(label)

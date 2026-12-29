@@ -10,15 +10,13 @@ RowLayout {
   property bool confirmRemove: false
   onVisibleChanged: confirmRemove = false
 
-  Label {
-    Layout.fillWidth: true
+  Paragraph {
     text: controls.models.running && controls.models.removing ? controls.tr.t("removing")
       : controls.models.running
       ? controls.tr.t("downloading").arg(Commons.I18n.formatNumber(controls.models.downloaded / 1e6, 0)).arg(Commons.I18n.formatNumber(controls.models.bytes / 1e6, 0))
       : controls.models.failed ? controls.tr.t("error.local")
       : controls.missing ? (controls.models.bytes > 0 ? controls.tr.t("downloadSize").arg(Commons.I18n.formatNumber(controls.models.bytes / 1e6, 0)) : controls.tr.t("loading"))
       : controls.tr.t(controls.confirmRemove ? "confirmRemove" : "installed")
-    wrapMode: Text.Wrap
   }
   Tool {
     visible: controls.confirmRemove && !controls.models.running

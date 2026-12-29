@@ -93,9 +93,9 @@ class Window(unittest.TestCase):
             d.until(lambda s: not s["saving"] and s["settings"]["layout"] == "rows")
             self.assertEqual(17, json.loads((d.work / "prefs").read_text())["textSize"])
             d.keys("Return")  # reopen the nested layout picker
-            self.assertIn("Fit to window", d.probe("labels"))
+            d.wait(lambda: "Fit to window" in d.probe("labels"))
             d.keys("comma", ctrl=True)
-            self.assertNotIn("Fit to window", d.probe("labels"))
+            d.wait(lambda: "Fit to window" not in d.probe("labels"))
             d.keys("comma", ctrl=True)
             d.keys("space", ctrl=True)
             d.until(lambda s: s["phase"] == "listening" and s["color"] == "#9ece6a")
@@ -179,10 +179,11 @@ class Window(unittest.TestCase):
             d.keys("Right")
             self.assertFalse(tone()["enabled"])
             start = tone()["y"]
-            d.keys("Page_Down")
-            self.assertLess(tone()["y"], start)
-            d.keys("Page_Up")
-            self.assertAlmostEqual(tone()["y"], start)
+            for prefix in ("", "KP_"):
+                d.keys(prefix + "Page_Down")
+                self.assertLess(tone()["y"], start)
+                d.keys(prefix + "Page_Up")
+                self.assertAlmostEqual(tone()["y"], start)
             d.keys("space", ctrl=True)
             d.until(lambda s: not s["busy"])
             d.keys("Tab", "Tab", "Tab", "Tab", "Tab", "Return")
@@ -194,6 +195,22 @@ class Window(unittest.TestCase):
             self.assertAlmostEqual(tone()["y"], end)
             self.assertTrue(tone()["focused"])
             self.assertEqual(d.calls().count({"args": ["test-audio", "speakers"]}), 1)
+
+    def test_compact_privacy_and_layout_labels(self):
+        with display("recording", "420x260", language="es", font_size=22) as d:
+            def readable(*labels):
+                # The text changes before Qt has sized the newly visible rows.
+                d.wait(lambda: set(labels) <= set(d.probe("labels")) - set(d.probe("truncated")))
+
+            notice = "El audio se envía a OpenAI"
+            readable(notice, "Original", "Traducción")
+            d.click("Ocultar Original")
+            d.until(lambda s: len(s["panes"]) == 1)
+            readable(notice)
+            d.keys("space", ctrl=True)
+            d.until(lambda s: not s["busy"])
+            d.keys("comma", ctrl=True)
+            readable("Ajustar a la ventana")
 
     def test_audio_check_cancellation(self):
         with display("empty") as d:
@@ -244,6 +261,12 @@ class Window(unittest.TestCase):
             self.assertIn("platform.openai.com/api-keys", " ".join(d.probe("labels")))
             d.keys("Right")
             d.wait(lambda: "Ctrl+Space" in d.probe("labels"))
+            # Arrow keys from the tabs keep focus there. From the list they
+            # leave the reader ready to scroll with Home and End.
+            d.keys("Tab", "Left", "Right")
+            d.wait(lambda: any(b["name"] == "Atajos" and b["focused"] for b in d.tools()))
+            d.keys("Tab")
+            d.wait(lambda: any(b["name"] == "Cerrar ayuda" and b["focused"] for b in d.tools()))
             d.keys("Escape")
             self.assertTrue(d.state()["setup"])
             self.assertNotIn({"args": ["engine"]}, d.calls())
@@ -259,6 +282,22 @@ class Window(unittest.TestCase):
             d.until(lambda s: s["notice"] == "promptCopied")
             self.assertTrue(any(b["name"] == "Connect an agent" and b["focused"] for b in d.tools()))
             self.assertIn("Audio goes to OpenAI", d.probe("labels"))
+
+    def test_mirrored_settings_and_help(self):
+        with display("empty", "420x260", language="ar") as d:
+            def switch_left(first, second, close):
+                def mirrored():
+                    x = {b["name"]: b["x"] for b in d.tools()}
+                    return x.keys() >= {first, second, close} and x[first] > x[second] > x[close]
+                d.wait(mirrored)
+                d.keys("Left")
+
+            d.keys("comma", ctrl=True)
+            switch_left("Settings", "Test audio", "Close settings")
+            d.wait(lambda: any(b["name"] == "Test mic" for b in d.tools()))
+            d.keys("F1")
+            switch_left("Quick guide", "Shortcuts", "Close help")
+            d.wait(lambda: "Ctrl+Space" in d.probe("labels"))
 
     def test_close_through_popup(self):
         for scene, popup in (("live", "Help · F1"), ("live", "engine"), ("speakers", "Identify speakers")):

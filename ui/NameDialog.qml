@@ -20,8 +20,6 @@ Popup {
     close()
   }
   contentItem: RowLayout {
-    LayoutMirroring.enabled: Commons.I18n.rightToLeft
-    LayoutMirroring.childrenInherit: true
     Field {
       id: name
       Layout.fillWidth: true

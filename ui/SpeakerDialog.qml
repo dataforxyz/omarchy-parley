@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
 import qs.Commons
-import qs.Commons as Commons
 
 Popup {
   id: dialog
@@ -21,8 +20,6 @@ Popup {
   }
   contentItem: ColumnLayout {
     spacing: Style.space(dialog.desk.tiny ? 6 : 10)
-    LayoutMirroring.enabled: Commons.I18n.rightToLeft
-    LayoutMirroring.childrenInherit: true
     RowLayout {
       Label {
         Layout.fillWidth: true
@@ -37,10 +34,8 @@ Popup {
         onClicked: dialog.close()
       }
     }
-    Label {
-      Layout.fillWidth: true
+    Paragraph {
       text: dialog.tr.t("speakerPrivacy")
-      wrapMode: Text.Wrap
       opacity: 0.85
     }
     ModelControls {
@@ -50,11 +45,7 @@ Popup {
       onVisibleChanged: if (!visible && dialog.opened && dialog.models.ready) count.forceActiveFocus()
     }
     RowLayout {
-      Label {
-        Layout.fillWidth: true
-        text: dialog.tr.t("count")
-        wrapMode: Text.Wrap
-      }
+      Paragraph { text: dialog.tr.t("count") }
       Field {
         id: count
         hint: dialog.tr.t("auto")

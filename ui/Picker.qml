@@ -63,8 +63,6 @@ Popup {
 
   onClosed: if (anchor) anchor.forceActiveFocus()
   contentItem: Item {
-    LayoutMirroring.enabled: Commons.I18n.rightToLeft
-    LayoutMirroring.childrenInherit: true
     Field {
       id: search
       visible: popup.languages
@@ -91,21 +89,16 @@ Popup {
       Keys.onReturnPressed: popup.pick(currentIndex)
       Keys.onEnterPressed: popup.pick(currentIndex)
       Keys.onSpacePressed: popup.pick(currentIndex)
-      delegate: Rectangle {
+      delegate: ChoiceRow {
         id: row
-        required property var modelData
-        required property int index
-        Accessible.role: Accessible.ListItem
         Accessible.name: modelData.name
         Accessible.description: modelData.disabled ? popup.tr.t("stopForSetup") : modelData.note || ""
         Accessible.selected: modelData.id === popup.options[popup.kind]
-        Accessible.onPressAction: popup.pick(index)
-        width: list.width
+        selectable: !modelData.disabled
+        onActivated: popup.pick(index)
         height: popup.rowHeight
         radius: Style.cornerRadius
-        opacity: modelData.disabled ? 0.55 : 1
-        color: row.ListView.isCurrentItem || hit.containsMouse
-            ? Style.hoverFillFor(Commons.Color.foreground, Commons.Color.accent) : "transparent"
+        opacity: selectable ? 1 : 0.55
         RowLayout {
           anchors.fill: parent
           anchors.leftMargin: Style.space(8)
@@ -113,7 +106,7 @@ Popup {
           Label {
             Layout.preferredWidth: Style.space(17)
             Accessible.ignored: true
-            text: row.modelData.id === popup.options[popup.kind] ? "󰄬" : ""
+            text: row.Accessible.selected ? "󰄬" : ""
             color: Commons.Color.accent
           }
           Column {
@@ -140,14 +133,6 @@ Popup {
             text: row.modelData.id
             opacity: 0.9
           }
-        }
-        MouseArea {
-          id: hit
-          anchors.fill: parent
-          enabled: !row.modelData.disabled
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onClicked: popup.pick(row.index)
         }
       }
     }

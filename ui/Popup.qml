@@ -11,6 +11,10 @@ Controls.Popup {
   readonly property int room: Math.max(0, desk.height - desk.popupInset - Style.space(16))
   modal: true
   focus: true
+  Component.onCompleted: {
+    contentItem.LayoutMirroring.enabled = Qt.binding(() => Commons.I18n.rightToLeft)
+    contentItem.LayoutMirroring.childrenInherit = true
+  }
   padding: Style.space(14)
   width: Math.min(desk.width - Style.space(16), Style.space(preferredWidth))
   x: Math.round((desk.width - width) / 2)

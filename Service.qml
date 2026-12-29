@@ -17,7 +17,8 @@ Item {
   readonly property Transcript archive: Transcript {}
   property var settings: Data.settings({})
   property var engines: []
-  readonly property var engine: engines.find(item => item.id === settings.engine) || null
+  function engineFor(id) { return engines.find(item => item.id === id) || null }
+  readonly property var engine: engineFor(settings.engine)
   // A request can wait behind a slow stream handover. Keep it separate
   // from the device and provider that are actually handling audio.
   property bool confirmed: false
@@ -25,7 +26,7 @@ Item {
   property var pending: []  // configuration requests awaiting a reply
   property int requests: 0
   readonly property var current: confirmed && active ? live.config : settings
-  readonly property var receiving: engines.find(item => item.id === current.engine) || null
+  readonly property var receiving: engineFor(current.engine)
   readonly property bool changingMic: active && current.mic !== settings.mic
   readonly property bool changingEngine: active && current.engine !== settings.engine
   property bool loaded: false
@@ -39,7 +40,6 @@ Item {
   property string problem: ""
   property string notice: ""
   property string sessionId: ""
-  property double began: 0
   property int elapsed: 0
   property var cost: null
   property var dirty: ({})
@@ -60,9 +60,8 @@ Item {
 
   function run(args, callback, input = "", json = true, limit = 1048576) {
     command.createObject(service, {
-      argv: [executable].concat(args, json ? ["--json"] : []),
-      done: callback, input, sendInput: !!input || args.includes("--name"), json, limit,
-      searching: args[0] === "sessions" && args[1] === "search"
+      command: [executable].concat(args, json ? ["--json"] : []),
+      done: callback, input, stdinEnabled: !!input || args.includes("--name"), json, limit
     })
   }
 
@@ -116,7 +115,7 @@ Item {
   }
 
   function choose(id) {
-    const next = engines.find(item => item.id === id)
+    const next = engineFor(id)
     if (!next) return
     if (!busy && id !== settings.engine && setupProblem) problem = ""
     // Only touch the languages and mode this engine cannot use.
@@ -284,7 +283,7 @@ Item {
   }
   Timer { id: killTimeout; interval: 4000; onTriggered: if (engineProcess.running) engineProcess.signal(9) }
   Timer {
-    running: service.active && service.began > 0
+    running: service.active && service.confirmed && !service.ended
     repeat: true
     interval: 1000
     // Count here and let the engine correct it, so a changed system clock cannot.
@@ -315,7 +314,6 @@ Item {
         saved = Object.assign({}, saved, {saveAudio: e.saveAudio})
       }
       sessionId = e.id
-      began = e.t
       elapsed = 0
       cost = null
     } else if (e.id !== sessionId || !confirmed) return
@@ -376,7 +374,6 @@ Item {
       if (notice === "missed" || notice === "overloaded") notice = ""
       live.accept(e)
       if (e.reason === "error" && !problem) problem = "internal"
-      began = 0
       // Final usage supersedes any earlier estimate.
       // fallthrough
     case "usage":
@@ -402,22 +399,6 @@ Item {
     fetching = false
   }
 
-  function search(query) {
-    cancelQuery()
-    const token = queryId
-    fetching = true
-    run(query ? ["sessions", "search", "-"] : ["sessions", "list"], (ok, rows) => {
-      if (token !== queryId) return
-      fetching = false
-      if (!ok || !Array.isArray(rows)) {
-        problem = "history"
-        return
-      }
-      sessions = rows.slice(0, 10000).filter(row => row && Data.validId(row.id) &&
-          Number.isFinite(row.t) && row.t > 0 && row.t < 32503680000 && typeof row.preview === "string")
-    }, query, true, 8388608)
-  }
-
   function historyError(id, tooLarge) {
     largeSession = tooLarge ? id : ""
     problem = tooLarge ? "tooLarge" : "history"
@@ -428,16 +409,22 @@ Item {
     run(["sessions", "show", id, "--max-bytes", String(limit)], callback, "", true, limit)
   }
 
-  function readSession(id) {
-    if (!Data.validId(id)) return
+  // Opening a result supersedes the search, and a new search supersedes an open.
+  function loadHistory({query = "", id = ""}) {
+    if (id && !Data.validId(id)) return
     cancelQuery()
     const token = queryId
     fetching = true
-    sessionRows(id, (ok, rows, status, tooLarge) => {
+    const receive = (ok, rows, status, tooLarge) => {
       if (token !== queryId) return
       if (!ok || !Array.isArray(rows)) {
         fetching = false
-        historyError(id, tooLarge)
+        return historyError(id, id && tooLarge)
+      }
+      if (!id) {
+        fetching = false
+        sessions = rows.slice(0, 10000).filter(row => row && Data.validId(row.id) &&
+            Number.isFinite(row.t) && row.t > 0 && row.t < 32503680000 && typeof row.preview === "string")
         return
       }
       if (problem === "tooLarge" || problem === "history") problem = ""
@@ -446,7 +433,9 @@ Item {
       events = rows
       cursor = 0
       batches.start()
-    })
+    }
+    if (id) sessionRows(id, receive)
+    else run(query ? ["sessions", "search", "-"] : ["sessions", "list"], receive, query, true, 8388608)
   }
 
   Timer {
@@ -514,7 +503,7 @@ Item {
         cost = null
         live.reset()
       }
-      search(query)
+      loadHistory({query})
     }, "", false)
   }
 

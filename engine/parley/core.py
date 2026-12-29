@@ -652,13 +652,6 @@ class Output:
         loop.remove_writer(1)
 
 
-def _parse(line):
-    try:
-        return json.loads(line)
-    except (ValueError, RecursionError):
-        return None
-
-
 async def _serve(session):
     loop = asyncio.get_running_loop()
     buffer = bytearray()
@@ -674,7 +667,7 @@ async def _serve(session):
             return
         buffer.extend(chunk)
         while (end := buffer.find(b"\n")) >= 0:
-            result = session.command(_parse(buffer[:end]))
+            result = session.command(sessions.decode(buffer[:end]))
             del buffer[:end + 1]
             if not result["ok"]:
                 session.error("engine-refused", result["code"])
@@ -685,7 +678,7 @@ async def _serve(session):
         try:
             async with asyncio.timeout(2):
                 line = await reader.readline()
-                response = session.command(_parse(line))
+                response = session.command(sessions.decode(line))
                 writer.write(json.dumps(response).encode() + b"\n")
                 await writer.drain()
         except (OSError, ValueError):

@@ -22,15 +22,11 @@ Item {
   readonly property int share: Math.round(Math.max(minimum, Math.min(span - minimum, settings.split * span)))
   readonly property bool rtl: Commons.I18n.rightToLeft
 
-  function zoom(steps) {
-    service.change({textSize: Math.min(40, Math.max(10, settings.textSize + steps))})
-  }
   function split(value) {
     service.change({split: Math.max(0.15, Math.min(0.85, value))})
   }
 
   Pane {
-    id: source
     reader: reading
     original: true
     visible: reading.original
@@ -89,7 +85,6 @@ Item {
   }
 
   Pane {
-    id: target
     reader: reading
     original: false
     visible: reading.translated

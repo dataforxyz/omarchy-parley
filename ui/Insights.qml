@@ -1,9 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui as Ui
 
 Item {
   id: insights
@@ -34,18 +32,14 @@ Item {
       enabled: insights.index > 0
       onClicked: insights.index--
     }
-    Flickable {
+    Form {
       id: view
       Layout.fillWidth: true
       Layout.fillHeight: true
       Layout.topMargin: Style.space(insights.height < Style.space(52) ? 2 : 8)
       Layout.bottomMargin: Layout.topMargin
       activeFocusOnTab: true
-      clip: true
       contentHeight: line.implicitHeight
-      boundsBehavior: Flickable.StopAtBounds
-      Ui.WheelScroll { flickable: view }
-      Controls.ScrollBar.vertical: ScrollHandle {}
       Keys.onUpPressed: contentY = Math.max(0, contentY - Style.space(20))
       Keys.onDownPressed: contentY = Math.max(0, Math.min(contentHeight - height, contentY + Style.space(20)))
       Label {

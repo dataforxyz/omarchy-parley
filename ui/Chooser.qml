@@ -22,7 +22,7 @@ Tool {
   Layout.preferredWidth: Style.space(kind === "engine" ? 170 : kind === "mode" ? 114 : desk.tiny ? 80 : 120)
   bordered: (desk.setup || compact) && !automatic
   fontSize: compact ? Style.font.bodySmall : Style.font.body
-  horizontalPadding: Style.space(compact ? 6 : desk.tiny ? 17 : 22)
+  horizontalPadding: Style.space(compact ? 4 : desk.tiny ? 17 : 22)
   leftPadding: Style.space(desk.tiny ? 4 : 8)
   rightPadding: Style.space(20)
   leftAlign: true

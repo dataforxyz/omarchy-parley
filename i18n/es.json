@@ -95,7 +95,7 @@
   "noMatches": "Sin resultados",
   "stopForSetup": "Detén la escucha para configurar este motor.",
   "cloud": "El audio se envía a %1",
-  "private": "El audio se queda en esta computadora",
+  "private": "El audio se queda en tu PC",
   "estimate": "%1 · Aprox. %2 USD/h",
   "spent": "≈ $%1",
   "hourly": "≈ $%1/h",

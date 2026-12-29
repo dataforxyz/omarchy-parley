@@ -9,20 +9,20 @@ QtObject {
   // language. Keep the two streams independent, including during reconfigure.
   component Stream: ListModel {
     property int units: 0
-    property int epoch: 0
     property bool truncated: false
+    property var pending: new Map()
+    signal cleared()
+    signal revised()
     signal shifted(int from, int to)
     signal trimmed(int amount)
     signal withdrawn(int row)
-    property int revision: 0
-    property var pending: new Map()
 
     function reset() {
       clear()
       pending.clear()
       units = 0
       truncated = false
-      epoch++
+      cleared()
     }
 
     // Find the spoken position excluding the row being revised. Check the
@@ -41,7 +41,7 @@ QtObject {
 
     function put(e) {
       const finalText = e.type === "segment"
-      const current = pending.has(e.seg) ? pending.get(e.seg) : -1
+      const current = pending.get(e.seg) ?? -1
       if (!finalText && !e.text) {
         if (current < 0) return
         units -= get(current).words.length
@@ -51,7 +51,7 @@ QtObject {
           if (i > current) pending.set(seg, i - 1)
         })
         withdrawn(current)
-        revision++
+        revised()
         return
       }
       if (current < 0 && !finalText && pending.size >= 32) return
@@ -62,12 +62,8 @@ QtObject {
       const index = start === previous ? current : position(start, e.seg, current)
       if (current >= 0) {
         units -= get(current).words.length
-        setProperty(current, "words", e.text)
-        if (finalText) {
-          setProperty(current, "partial", false)
-          pending.delete(e.seg)
-        }
-        if (start !== previous) setProperty(current, "start", start)
+        set(current, {words: e.text, partial: !finalText, start})
+        if (finalText) pending.delete(e.seg)
         if (current !== index) move(current, index, 1)
       } else {
         insert(index, {words: e.text, track: e.track, partial: !finalText, start, seg: e.seg})
@@ -89,7 +85,7 @@ QtObject {
         truncated = true
         trimmed(n)
       }
-      revision++
+      revised()
     }
   }
 
@@ -103,14 +99,11 @@ QtObject {
   property bool speakers: false
   property bool incomplete: false
   property bool saved: true
-  property bool audioFailed: false
-  property bool textFailed: false
+  property string storageError: ""
   property bool dismissed: false
   readonly property string storageWarning: {
     if (dismissed) return ""
-    if (audioFailed && textFailed) return "both-not-saved"
-    if (audioFailed) return "audio-not-saved"
-    if (textFailed) return "transcript-not-saved"
+    if (storageError) return storageError
     return !saved && (audio || source.count || target.count) ? "unsaved" : ""
   }
   property var config: ({})
@@ -151,8 +144,7 @@ QtObject {
     speakers = false
     incomplete = false
     saved = true
-    audioFailed = false
-    textFailed = false
+    storageError = ""
     dismissed = false
     config = ({})
   }
@@ -161,8 +153,7 @@ QtObject {
     if (e.type === "segment" || e.type === "partial") {
       if (!Data.segment(e)) return
       if (e.track === "me" && e.text) speakers = true
-      const stream = e.side === "source" ? source : target
-      stream.put(e)
+      book[e.side].put(e)
     } else if (e.type === "session.started" || e.type === "config") {
       config = Data.settings(e)
       if (e.mic === true) speakers = true
@@ -171,8 +162,7 @@ QtObject {
     } else if (e.type === "error" && (e.code === "missed" || e.code === "overloaded")) {
       incomplete = true
     } else if (e.type === "error" && (e.code === "audio-not-saved" || e.code === "transcript-not-saved")) {
-      if (e.code === "audio-not-saved") audioFailed = true
-      else textFailed = true
+      storageError = storageError && storageError !== e.code ? "both-not-saved" : e.code
       dismissed = false
       saved = false
     } else if (e.type === "session.ended") {

@@ -1,9 +1,7 @@
 import QtQuick
-import Quickshell.Io
 import qs.Commons as Commons
 
 Item {
-  id: prefs
   required property var shell
   // Every monitor gets its own widget. Their settings stay live even when
   // the shell's public layout snapshot lags behind an inline update.
@@ -20,27 +18,21 @@ Item {
   }
 
   // The shell exports accent and urgent, but not the theme's green.
-  FileView {
-    id: palette
-    path: Commons.Color.currentThemePath + "/colors.toml"
-    printErrors: false
-    onLoaded: {
-      const match = text().match(/^\s*(?:green|color2)\s*=\s*["']?(#[\da-f]{6})\b/im)
-      prefs.green = match ? match[1] : ""
-    }
-    onLoadFailed: prefs.green = ""
+  Commons.WatchedFile { id: palette; path: Commons.Color.currentThemePath + "/colors.toml" }
+  readonly property color listening: {
+    const green = palette.text.match(/^\s*(?:green|color2)\s*=\s*["']?(#[\da-f]{6})\b/im)
+    return green ? green[1] : Commons.Color.accent
   }
   Connections {
     target: Commons.Color
-    function onShellValuesChanged() { palette.reload() }
+    function onShellValuesChanged() { palette.reread() }
   }
-  property string green: ""
 
   function colorFor(phase, ink, background, transparent = false) {
     if (!colored) return ink
     const value = phase === "recording" || phase === "error" ? Commons.Color.urgent
         : phase === "reconnecting" ? Commons.Color.warning
-        : phase === "listening" && green ? Qt.color(green) : Commons.Color.accent
+        : phase === "listening" ? listening : Commons.Color.accent
     const a = Commons.Util.luminance(value) + 0.05
     // On a clear bar only the host knows the wallpaper. Follow the light
     // or dark text it selected when the palette points the other way.

@@ -70,10 +70,10 @@ ShellRoot {
     for (let child of item.children || []) controls(child, result)
   }
 
-  function labels(item, result) {
+  function labels(item, result, truncatedOnly) {
     if (!item || !item.visible) return
-    if (item.textFormat === Text.PlainText && item.text) result.push(item.text)
-    for (let child of item.children || []) labels(child, result)
+    if (item.textFormat === Text.PlainText && item.text && (!truncatedOnly || item.truncated)) result.push(item.text)
+    for (let child of item.children || []) labels(child, result, truncatedOnly)
   }
 
   // A private local probe avoids starting an entire Qt client to read each
@@ -86,9 +86,9 @@ ShellRoot {
       id: client
       parser: SplitParser {
         onRead: command => {
-          if (command === "labels") {
+          if (command === "labels" || command === "truncated") {
             const text = []
-            scene.labels(panel.workspace.Window.window.contentItem, text)
+            scene.labels(panel.workspace.Window.window.contentItem, text, command === "truncated")
             client.write(JSON.stringify(text) + "\n")
             client.flush()
             client.connected = false

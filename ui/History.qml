@@ -14,7 +14,7 @@ ColumnLayout {
   readonly property bool ready: !delay.running && !service.fetching
   onVisibleChanged: if (!visible) delay.stop()
   function open(row) {
-    if (row && !removing && ready) service.readSession(row.id)
+    if (row && !removing && ready) service.loadHistory({id: row.id})
   }
   function cancelDelete() {
     removing = ""
@@ -24,7 +24,7 @@ ColumnLayout {
   function refresh() {
     removing = ""
     query.forceActiveFocus()
-    service.search(query.text)
+    service.loadHistory({query: query.text})
   }
 
   RowLayout {
@@ -49,7 +49,7 @@ ColumnLayout {
       Timer {
         id: delay
         interval: 250
-        onTriggered: history.service.search(query.text)
+        onTriggered: history.service.loadHistory({query: query.text})
       }
     }
   }
@@ -70,31 +70,18 @@ ColumnLayout {
       visible: !list.count
       text: history.tr.t(history.service.fetching ? "loading" : query.text ? "noMatches" : "noHistory")
     }
-    delegate: Rectangle {
+    delegate: ChoiceRow {
       id: entry
-      required property var modelData
-      required property int index
       readonly property bool confirm: history.removing === modelData.id
       readonly property bool canDelete: !modelData.live && !(history.service.active && history.service.sessionId === modelData.id)
-      Accessible.role: Accessible.ListItem
-      Accessible.selected: ListView.isCurrentItem
       readonly property string preview: modelData.preview.slice(0, 300).replace(/\s+/g, " ")
       readonly property string date: history.desk.date(modelData.t)
       Accessible.name: date + " · " + preview
-      Accessible.onPressAction: history.open(modelData)
-      width: list.width
+      selectable: !history.removing
+      onActivated: history.open(modelData)
       height: Style.space(64)
-      color: area.containsMouse || entry.ListView.isCurrentItem ? Style.hoverFillFor(Commons.Color.foreground, Commons.Color.accent) : "transparent"
       border.color: entry.ListView.isCurrentItem && list.activeFocus ? Commons.Color.accent : "transparent"
 
-      MouseArea {
-        id: area
-        anchors.fill: parent
-        hoverEnabled: true
-        enabled: !history.removing
-        cursorShape: Qt.PointingHandCursor
-        onClicked: history.open(entry.modelData)
-      }
       RowLayout {
         anchors.fill: parent
         anchors.margins: Style.spacing.lg

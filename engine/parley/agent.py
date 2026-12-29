@@ -78,25 +78,25 @@ def _open(sid, filename=paths.EVENTS):
 
 
 def _event(line):
-    try:
-        event = json.loads(line)
-        if isinstance(event, dict) and event.get("v") == 1:
-            return event
-    except (ValueError, RecursionError):
-        pass
-    return {}
+    event = sessions.decode(line)
+    return event if event and event.get("v") == 1 else {}
 
 
-def _recent(stream):
-    """Yield complete events backwards, without reading a whole long call."""
+def _backwards(stream):
     pos = stream.seek(0, os.SEEK_END)
-    rest = b""
-    incomplete = True
     while pos:
         size = min(pos, 16384)
         pos -= size
         stream.seek(pos)
-        lines = (stream.read(size) + rest).split(b"\n")
+        yield pos, stream.read(size)
+
+
+def _recent(stream):
+    """Yield complete events backwards, without reading a whole long call."""
+    rest = b""
+    incomplete = True
+    for _, block in _backwards(stream):
+        lines = (block + rest).split(b"\n")
         rest = lines[0]
         for line in reversed(lines[1:]):
             if not incomplete:
@@ -150,10 +150,6 @@ def _segment(event, speakers, settings=None):
     speaker = "Me" if event["track"] == "me" else speakers.get(str(event["seg"]), "Them")
     result.setdefault("start", event["t"])
     return dict(result, text=text, lang=lang, speaker=speaker)
-
-
-def _order(row):
-    return row["start"], row.get("seg", 0)
 
 
 def _gap(event):
@@ -235,7 +231,7 @@ def _tail(seconds=None, lines=None):
         latest = max(latest or 0, row["t"])
         if cutoff is None or row["t"] >= cutoff:
             rows.append(row)
-    rows.sort(key=_order)
+    rows.sort(key=sessions.speech_order)
     if lines and len(rows) >= lines:
         rows = rows[-lines:]
         cutoff = rows[0]["start"]
@@ -292,7 +288,7 @@ def _replay(stream, speakers, query="", live=False):
             rows.append(row)
     if not live and event.get("type") != "session.ended" and _timestamp(event.get("t")):
         rows.append(_gap(event))  # a crash or a full disk cut it short
-    return sorted(rows, key=_order)
+    return sorted(rows, key=sessions.speech_order)
 
 
 def _follow(args):
@@ -324,15 +320,11 @@ def _stream(args):
         return 3
     if stream and not args.session and live:
         # Attach at the last newline. A write in progress still belongs to us.
-        pos = stream.seek(0, os.SEEK_END)
-        while pos:
-            start = max(0, pos - 4096)
-            stream.seek(start)
-            end = stream.read(pos - start).rfind(b"\n")
+        for start, block in _backwards(stream):
+            end = block.rfind(b"\n")
             if end >= 0:
                 stream.seek(start + end + 1)
                 break
-            pos = start
         else:
             stream.seek(0)
     done = bool(args.session and sid != live)

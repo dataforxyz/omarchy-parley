@@ -36,9 +36,21 @@ def readable(event):
     return f'[{when}] {who} · {label} ({clean(event["lang"])})  {clean(event["text"])}'
 
 
+def speech_order(event):
+    return event.get("start", event["t"]), event.get("seg", 0)
+
+
 def ordered(events):
-    rows = (e for e in events if e["type"] in ("segment", "insight"))
-    return sorted(rows, key=lambda e: (e.get("start", e["t"]), e.get("seg", 0)))
+    return sorted((e for e in events if e["type"] in ("segment", "insight")), key=speech_order)
+
+
+def decode(line):
+    """A control message or journal row must be a JSON object."""
+    try:
+        value = json.loads(line)
+        return value if isinstance(value, dict) else None
+    except (ValueError, RecursionError):
+        return None
 
 
 def request(command: dict, *, timeout=2) -> dict:
@@ -48,8 +60,8 @@ def request(command: dict, *, timeout=2) -> dict:
             sock.connect(str(paths.control_socket()))
             sock.sendall(json.dumps(command).encode() + b"\n")
             with sock.makefile("rb") as reply:
-                data = json.loads(reply.readline(1024 * 1024))
-                if isinstance(data, dict):
+                data = decode(reply.readline(1024 * 1024))
+                if data is not None:
                     return data
     except (FileNotFoundError, ConnectionRefusedError, RuntimeError):
         return {"ok": False, "code": "not-running"}
@@ -258,15 +270,10 @@ def events(session_id, *, strict=False, max_bytes=None):
                 if max_bytes is not None and os.fstat(journal.fileno()).st_size > max_bytes:
                     raise OverflowError("Journal exceeds the requested size")
                 for line in journal:
-                    try:
-                        event = json.loads(line)
-                    except (ValueError, RecursionError):
-                        if strict:
-                            raise OSError("unreadable journal row") from None
-                        continue  # possible crash during the last write
-                    if strict and (not line.endswith(b"\n") or not isinstance(event, dict)):
+                    event = decode(line)
+                    if strict and (not line.endswith(b"\n") or event is None):
                         raise OSError("incomplete journal row")
-                    if isinstance(event, dict) and str(event.get("type")) in _DURABLE:
+                    if event and str(event.get("type")) in _DURABLE:
                         yield event
     except OSError:
         if strict:

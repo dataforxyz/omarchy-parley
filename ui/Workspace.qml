@@ -75,7 +75,7 @@ FocusScope {
     return tr.t("lang." + code, name.charAt(0).toUpperCase() + name.slice(1))
   }
   function automatic(config) {
-    const info = service.engines.find(e => e.id === config.engine)
+    const info = service.engineFor(config.engine)
     return !!info && !info.sourceModes.includes(config.mode)
   }
   function duration(seconds) {
@@ -106,6 +106,9 @@ FocusScope {
   readonly property real hourly: {
     const price = receiving && receiving.cost[current.mode]
     return Number.isFinite(price) ? price * (current.mic ? 2 : 1) : 0
+  }
+  function zoom(steps) {
+    service.change({textSize: Math.min(40, Math.max(10, settings.textSize + steps))})
   }
   function pick(button, kind) { picker.show(button, kind) }
   function rename(number) { names.edit(number) }
@@ -196,8 +199,8 @@ FocusScope {
     else if (ctrl && event.key === Qt.Key_H && !setup) browsing ? goLive() : history()
     else if (ctrl && event.key === Qt.Key_M && canConfigure && captioning) service.change({mic: !settings.mic})
     else if (ctrl && event.key === Qt.Key_I && !setup && captioning) service.change({insights: !settings.insights})
-    else if (ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) live.zoom(1)
-    else if (ctrl && event.key === Qt.Key_Minus) live.zoom(-1)
+    else if (ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) zoom(1)
+    else if (ctrl && event.key === Qt.Key_Minus) zoom(-1)
     else if (ctrl && event.key === Qt.Key_0) service.change({textSize: 16, split: 0.5})
     else event.accepted = false
   }
@@ -211,11 +214,9 @@ FocusScope {
     Layout.fillWidth: true
     Layout.margins: Style.space(workspace.tiny ? 2 : 6)
     Layout.leftMargin: Style.space(10)
-    Label {
-      Layout.fillWidth: true
+    Paragraph {
       font.pixelSize: workspace.tiny ? Style.font.bodySmall : Style.font.body
       text: alert.storage ? workspace.storageText : workspace.errorText
-      wrapMode: Text.Wrap
       color: workspace.urgent
     }
     Tool {
@@ -419,7 +420,7 @@ FocusScope {
       Layout.leftMargin: Style.space(10)
       Layout.rightMargin: Style.space(8)
       Layout.preferredHeight: Style.space(workspace.tiny ? 30 : 38)
-      spacing: Style.space(4)
+      spacing: Style.space(workspace.cramped ? 1 : 4)
       Label {
         text: !workspace.inHistory && workspace.receiving && workspace.receiving.leaves ? "󰅟" : "󰌾"
         Accessible.ignored: true
@@ -429,80 +430,67 @@ FocusScope {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: 0
-        Label {
-          Layout.fillWidth: true
+        Paragraph {
           text: !workspace.inHistory ? workspace.privacy(workspace.receiving) : workspace.tr.t(
               workspace.reading && workspace.service.archive.audio && workspace.service.archive.saved &&
               workspace.service.problem !== "no-audio" ? "savedRecording" : "localHistory")
           font.pixelSize: Style.font.bodySmall
-          wrapMode: Text.Wrap
           maximumLineCount: 2
         }
-        Label {
+        Paragraph {
           visible: !!workspace.message
-          Layout.fillWidth: true
           text: workspace.message
           font.pixelSize: Style.font.bodySmall
           color: workspace.accent
-          wrapMode: Text.Wrap
         }
       }
+      Tool {
+        iconText: "󰻞"
+        hint: workspace.tr.t("showBoth")
+        visible: !workspace.browsing && (workspace.reading ? past.translating : live.translating) &&
+                 (!workspace.settings.showSource || !workspace.settings.showTarget)
+        onClicked: workspace.service.change({showSource: true, showTarget: true})
+      }
+      Tool {
+        iconText: (workspace.reading ? past.columns : live.columns) ? "󰕰" : "󰕯"
+        hint: workspace.tr.t("choose.layout").arg(workspace.tr.t("layout." + workspace.settings.layout))
+        visible: !workspace.browsing
+        onClicked: workspace.pick(this, "layout")
+      }
       RowLayout {
+        visible: !workspace.browsing && !workspace.tiny
         spacing: footer.spacing
-        Tool {
-          iconText: "󰻞"
-          hint: workspace.tr.t("showBoth")
-          visible: !workspace.browsing && (workspace.reading ? past.translating : live.translating) &&
-                   (!workspace.settings.showSource || !workspace.settings.showTarget)
-          onClicked: workspace.service.change({showSource: true, showTarget: true})
-        }
-        Tool {
-          iconText: (workspace.reading ? past.columns : live.columns) ? "󰕰" : "󰕯"
-          hint: workspace.tr.t("choose.layout").arg(workspace.tr.t("layout." + workspace.settings.layout))
-          visible: !workspace.browsing
-          onClicked: workspace.pick(this, "layout")
-        }
-        Tool {
-          visible: !workspace.browsing && !workspace.tiny
-          hint: workspace.tr.t("smaller")
-          label: "A−"
-          onClicked: live.zoom(-1)
-        }
-        Tool {
-          visible: !workspace.browsing && !workspace.tiny
-          hint: workspace.tr.t("larger")
-          label: "A+"
-          onClicked: live.zoom(1)
-        }
-        Rule { visible: !workspace.browsing && !workspace.tiny; Layout.preferredHeight: Style.space(16); Layout.margins: Style.space(4) }
-        Tool {
-          visible: workspace.captioning
-          iconText: "󰌷"
-          label: workspace.compact ? "" : workspace.tr.t("connect")
-          hint: workspace.tr.t("connect")
-          onClicked: workspace.service.connectAgent()
-        }
-        CheckTool {
-          label: workspace.tiny ? "" : workspace.tr.t("insights")
-          iconText: workspace.tiny ? "󰌵" : ""
-          selected: workspace.settings.insights
-          Accessible.name: workspace.tr.t("insights")
-          hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")
-          visible: workspace.captioning
-          onClicked: workspace.service.change({insights: !workspace.settings.insights})
-        }
-        Ui.ToggleSwitch {
-          visible: workspace.captioning && !workspace.tiny
-          checked: workspace.settings.insights
-          trackHeight: Style.space(15)
-          onToggled: workspace.service.change({insights: !workspace.settings.insights})
-        }
-        Tool {
-          hint: workspace.tr.t("help")
-          iconText: "󰋗"
-          label: workspace.tiny ? "" : workspace.compact ? "F1" : workspace.tr.t("help")
-          onClicked: help.open()
-        }
+        ZoomButton { desk: workspace; step: -1 }
+        ZoomButton { desk: workspace; step: 1 }
+        Rule { Layout.preferredHeight: Style.space(16); Layout.margins: Style.space(4) }
+      }
+      Tool {
+        visible: workspace.captioning
+        iconText: "󰌷"
+        label: workspace.compact ? "" : workspace.tr.t("connect")
+        hint: workspace.tr.t("connect")
+        onClicked: workspace.service.connectAgent()
+      }
+      CheckTool {
+        label: workspace.tiny ? "" : workspace.tr.t("insights")
+        iconText: workspace.tiny ? "󰌵" : ""
+        selected: workspace.settings.insights
+        Accessible.name: workspace.tr.t("insights")
+        hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")
+        visible: workspace.captioning
+        onClicked: workspace.service.change({insights: !workspace.settings.insights})
+      }
+      Ui.ToggleSwitch {
+        visible: workspace.captioning && !workspace.tiny
+        checked: workspace.settings.insights
+        trackHeight: Style.space(15)
+        onToggled: workspace.service.change({insights: !workspace.settings.insights})
+      }
+      Tool {
+        hint: workspace.tr.t("help")
+        iconText: "󰋗"
+        label: workspace.tiny ? "" : workspace.compact ? "F1" : workspace.tr.t("help")
+        onClicked: help.open()
       }
     }
   }

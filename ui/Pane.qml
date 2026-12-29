@@ -28,48 +28,37 @@ Item {
   property bool following: !archive
 
   // ListView only instantiates the visible paragraphs and a small cache.
-  // Selection lives in document coordinates, independent of their lifetimes.
-  property int anchorRow: -1
-  property int anchorPos: 0
-  property int headRow: -1
-  property int headPos: 0
-  readonly property bool forwards: anchorRow < headRow || (anchorRow === headRow && anchorPos <= headPos)
-  readonly property int first: forwards ? anchorRow : headRow
-  readonly property int last: forwards ? headRow : anchorRow
-  readonly property int from: forwards ? anchorPos : headPos
-  readonly property int to: forwards ? headPos : anchorPos
+  // Keep the selection in document coordinates (character, row), independent
+  // of the delegates' lifetimes.
+  property point anchor: Qt.point(0, -1)
+  property point head: Qt.point(0, -1)
+  readonly property bool forwards: anchor.y < head.y || (anchor.y === head.y && anchor.x <= head.x)
+  readonly property int first: forwards ? anchor.y : head.y
+  readonly property int last: forwards ? head.y : anchor.y
+  readonly property int from: forwards ? anchor.x : head.x
+  readonly property int to: forwards ? head.x : anchor.x
   readonly property bool selected: first >= 0 && (first !== last || from !== to)
 
   function clearSelection() {
-    anchorRow = headRow = -1
-    anchorPos = headPos = 0
+    anchor = head = Qt.point(0, -1)
   }
 
   // Keep selection endpoints on their original words when an earlier
   // partial disappears. If an endpoint itself vanished, clip it inward.
   function withdraw(row) {
     if (first < 0 || row > last) return
-    if (row === first && first === last) {
-      clearSelection()
-      return
-    }
+    if (row === first && first === last) return clearSelection()
     const forward = forwards
-    const lo = row < first ? first - 1 : first
-    const hi = last - 1
-    const start = row === first ? 0 : from
-    const end = row === last ? stream.get(hi).words.length : to
-    anchorRow = forward ? lo : hi
-    headRow = forward ? hi : lo
-    anchorPos = forward ? start : end
-    headPos = forward ? end : start
+    const start = Qt.point(row === first ? 0 : from, row < first ? first - 1 : first)
+    const end = Qt.point(row === last ? stream.get(last - 1).words.length : to, last - 1)
+    anchor = forward ? start : end
+    head = forward ? end : start
   }
 
   function selectAll() {
     if (!stream.count) return
-    anchorRow = 0
-    anchorPos = 0
-    headRow = stream.count - 1
-    headPos = stream.get(headRow).words.length
+    anchor = Qt.point(0, 0)
+    head = Qt.point(stream.get(stream.count - 1).words.length, stream.count - 1)
   }
 
   function copy(all) {
@@ -104,18 +93,13 @@ Item {
     if (word) {
       edit.cursorPosition = pos
       edit.selectWord()
-      anchorRow = headRow = i
-      anchorPos = edit.selectionStart
-      headPos = edit.selectionEnd
+      anchor = Qt.point(edit.selectionStart, i)
+      head = Qt.point(edit.selectionEnd, i)
       following = false
-      return
+    } else {
+      head = Qt.point(pos, i)
+      if (begin) anchor = head
     }
-    if (begin) {
-      anchorRow = i
-      anchorPos = pos
-    }
-    headRow = i
-    headPos = pos
   }
 
   function stick() {
@@ -138,24 +122,24 @@ Item {
 
   Connections {
     target: pane.stream
-    function onRevisionChanged() {
+    function onRevised() {
       if (pane.following) Qt.callLater(pane.stick)
     }
     function onShifted(from, to) {
-      pane.anchorRow = Data.shifted(pane.anchorRow, from, to)
-      pane.headRow = Data.shifted(pane.headRow, from, to)
+      pane.anchor.y = Data.shifted(pane.anchor.y, from, to)
+      pane.head.y = Data.shifted(pane.head.y, from, to)
     }
     function onWithdrawn(row) { pane.withdraw(row) }
     function onTrimmed(amount) {
       if (pane.first < amount) pane.clearSelection()
       else {
-        pane.anchorRow -= amount
-        pane.headRow -= amount
+        pane.anchor.y -= amount
+        pane.head.y -= amount
       }
     }
-    function onEpochChanged() {
+    function onCleared() {
       pane.clearSelection()
-      if (!pane.stream.count) pane.following = !pane.archive
+      pane.following = !pane.archive
     }
   }
   onVisibleChanged: if (visible) Qt.callLater(stick)
@@ -173,6 +157,7 @@ Item {
 
     Label {
       font.pixelSize: Style.font.subtitle
+      fontSizeMode: Text.HorizontalFit
       font.bold: true
       text: pane.title
       Layout.maximumWidth: Math.max(0, caption.width - buttons.width - Style.space(6))
@@ -361,7 +346,7 @@ Item {
     Accessible.name: pane.title
     onPressed: mouse => {
       area.forceActiveFocus(Qt.MouseFocusReason)
-      pane.hit(mouse.x, mouse.y, pane.anchorRow < 0 || !(mouse.modifiers & Qt.ShiftModifier), false)
+      pane.hit(mouse.x, mouse.y, pane.first < 0 || !(mouse.modifiers & Qt.ShiftModifier), false)
     }
     onDoubleClicked: mouse => pane.hit(mouse.x, mouse.y, true, true)
     onPositionChanged: mouse => {
@@ -373,7 +358,7 @@ Item {
     onWheel: event => {
       const delta = event.pixelDelta.y * Style.touchpadScrollFactor || event.angleDelta.y / 120 * pane.size * 3
       if (!delta) return
-      if (event.modifiers & Qt.ControlModifier) pane.reader.zoom(Math.sign(delta))
+      if (event.modifiers & Qt.ControlModifier) pane.reader.desk.zoom(Math.sign(delta))
       else pane.scroll(-delta)
       if (pressed) pane.hit(mouseX, mouseY, false, false)
     }

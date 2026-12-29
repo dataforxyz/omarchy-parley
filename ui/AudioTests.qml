@@ -15,9 +15,7 @@ ColumnLayout {
   }
   spacing: dialog.gap
 
-  Label {
-    Layout.fillWidth: true
-    wrapMode: Text.Wrap
+  Paragraph {
     text: tests.tr.t(tests.dialog.service.busy ? "audio.captions" :
         tests.check.running && tests.dialog.service.notice === "audio.stopFirst" ? "audio.stopFirst" : "audio.private")
     color: tests.dialog.desk.accent
@@ -46,10 +44,8 @@ ColumnLayout {
       color: row.running ? tests.dialog.desk.accent : tests.dialog.desk.ink
       Accessible.ignored: true
     }
-    Label {
-      Layout.fillWidth: true
+    Paragraph {
       Layout.minimumWidth: 0
-      wrapMode: Text.Wrap
       text: tests.tr.t(row.kind === "mic" ? "microphone" : "audio." + row.kind)
       font.bold: true
     }
@@ -64,12 +60,10 @@ ColumnLayout {
       enabled: !tests.dialog.service.busy && (!tests.check.running || row.running)
       onClicked: row.running ? tests.check.cancel() : tests.check.test(row.kind, row.kind === "mic" && tests.replay)
     }
-    Label {
+    Paragraph {
       id: info
       Layout.columnSpan: tests.dialog.narrow ? 2 : 1
-      Layout.fillWidth: true
       text: tests.tr.t("audio." + row.message)
-      wrapMode: Text.Wrap
       font.pixelSize: Style.font.bodySmall
       color: row.running || ["detected", "played"].includes(row.result) ? tests.dialog.desk.accent : tests.dialog.desk.ink
     }
