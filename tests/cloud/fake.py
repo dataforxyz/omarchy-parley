@@ -175,7 +175,7 @@ class FakeCloud:
             duration = int.from_bytes(peer.body[wav + 40:wav + 44], "little") / 32000
             start = self.elapsed
             self.elapsed += duration
-            end = self.elapsed if self.elapsed < 26 else SECONDS
+            end = self.elapsed if self.elapsed < 25 else SECONDS  # phrases leave out about 2 s of silence
             source = words(SOURCE, start, end).strip()
             self.translations[source] = words(TARGET, start, end).strip()
             await asyncio.sleep(0.2)
