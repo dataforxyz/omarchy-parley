@@ -30,6 +30,7 @@ def engine_info(name, label, provider, rate):
     key = "missing" if scene == "first" and not (home / "saved").exists() else "set"
     langs = "es en fr de it pt ar ja zh hi he ru".split()
     return dict(id=name, label=label, available=available, modes=["translate", "transcribe"],
+                source_modes=["transcribe"] if scene == "auto" else ["translate", "transcribe"],
                 cost_per_hour={"translate": rate, "transcribe": rate}, provider=provider,
                 key=key if provider else None, leaves_computer=bool(provider),
                 rate=24000, notes=[], sources=["auto", *langs], targets=langs)
@@ -56,7 +57,7 @@ lines = [
 now = time.time() - 740
 sessions = [dict(id=f"2026-06-{24-i:02}_090000", t=1782313200 - i * 86400,
                  engine="openai-live", mode="translate", source="es", target="en", mic=True,
-                 preview=pair[0], seconds=1250+i*210, cost=0.55, live=False)
+                 preview=pair[0], seconds=1250+i*210, duration=625+i*105, cost=0.55, live=False)
             for i, pair in enumerate(lines[::2])]
 data = home / "prefs"
 settings = dict(engine="openai-live", mode="translate", source="auto" if scene == "first" else "es",
@@ -72,6 +73,18 @@ def transcript(saved=False):
     if not saved:
         yield event("state", state="listening")
         yield event("usage", seconds=740, cost=0.82)
+    if saved:
+        yield event("insight", id="1", text="Bring a camera to compare the signs.", **{"from": "agent"})
+    if saved and (home / "large").exists():
+        for i in range(32002):
+            yield event("segment", side="source", track="them", text=f"Line {i}", seg=i+1, start=now+i, end=now+i+1)
+        return
+    if scene == "order":
+        for i, start in [(3, 2), (2, 1), (1, 1)]:
+            for j, side in enumerate(("source", "target")):
+                yield event("segment", side=side, track="them", text=lines[i-1][j], seg=i*2+j,
+                            start=now+start, end=now+start+1)
+        return
     count = 4200 if scene == "long" else (32 if scene == "scroll" else len(lines))
     for i in range(count):
         for j, side in enumerate(["source", "target"]):
@@ -127,7 +140,9 @@ elif args[0] == "sessions":
     elif args[1] == "delete":
         (home / args[2]).touch()
     else:
-        term = args[2].casefold() if args[1] == "search" else ""
+        term = ""
+        if args[1] == "search":
+            term = (sys.stdin.readline().rstrip("\n") if args[2] == "-" else args[2]).casefold()
         rows = [s for s in sessions if not (home / s["id"]).exists() and term in s["preview"].casefold()]
         emit(rows)
         if not rows and term:
@@ -155,6 +170,8 @@ elif args[0] == "engine":
         if cmd["cmd"] == "stop":
             break
         if cmd["cmd"] == "configure":
+            while (home / "hold").exists():
+                time.sleep(.03)
             if cmd.get("source") == "ja":
                 emit(event("error", code="unsupported-language", fatal=False, detail=""))
             else:

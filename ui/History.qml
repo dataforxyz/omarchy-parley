@@ -102,7 +102,7 @@ ColumnLayout {
         }
         Label {
           visible: !entry.confirm && history.width > Style.space(560)
-          text: history.desk.duration(entry.modelData.seconds)
+          text: history.desk.duration(Number.isFinite(entry.modelData.duration) ? entry.modelData.duration : entry.modelData.seconds)
           opacity: 0.75
         }
         Tool {

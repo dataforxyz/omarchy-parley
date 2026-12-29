@@ -130,6 +130,9 @@ class Display:
             with client.makefile() as stream:
                 return json.loads(stream.readline())
 
+    def event(self, kind, **fields):
+        return self.probe(json.dumps(dict(v=1, t=time.time(), type=kind, **fields)))
+
     def tools(self):
         return self.probe("tools")
 

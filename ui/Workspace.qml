@@ -12,10 +12,14 @@ FocusScope {
   readonly property var tr: service.strings
   readonly property var settings: service.settings
   readonly property var engine: service.engine
-  // During a live switch, wait for the engine to acknowledge that it has
-  // drained the previous provider before changing the audio disclosure.
-  readonly property var receiving: service.active && service.live.config.engine
-    ? (service.engines.find(e => e.id === service.live.config.engine) || engine) : engine
+  readonly property var receiving: service.receiving
+  readonly property var current: service.current
+  readonly property string micChange: service.changingMic ?
+      tr.t(current.mic ? "turningOff" : "turningOn") : ""
+  readonly property string message: micChange || (service.notice ? tr.t(tiny && ["missed", "overloaded", "incomplete"].includes(service.notice) ?
+          "short." + service.notice : service.notice) :
+      service.changingEngine ? tr.t("switching").arg(provider(engine)) : "")
+  readonly property bool canConfigure: !service.busy || (service.active && service.confirmed && !service.stopping)
   readonly property bool compact: width < Style.space(880)
   readonly property bool tiny: width < Style.space(580)
   readonly property color ink: Commons.Color.foreground
@@ -38,6 +42,10 @@ FocusScope {
     const name = locale.nativeLanguageName || code
     return tr.t("lang." + code, name.charAt(0).toUpperCase() + name.slice(1))
   }
+  function automatic(config) {
+    const info = service.engines.find(e => e.id === config.engine)
+    return !!info && !info.sourceModes.includes(config.mode)
+  }
   function duration(seconds) {
     const n = Math.max(0, Math.floor(seconds || 0))
     const parts = [Math.floor(n / 60) % 60, n % 60]
@@ -52,7 +60,8 @@ FocusScope {
     return e.provider === "openai" ? "OpenAI" : e.provider === "google" ? "Google" : e.provider || e.label || ""
   }
   function privacy(e) {
-    return e && e.leaves ? tr.t("cloud").arg(provider(e)) : tr.t("private")
+    if (!e) return tr.t("loading")
+    return e.leaves ? tr.t("cloud").arg(provider(e)) : tr.t("private")
   }
   function engineSummary(e) {
     const mode = e.modes.includes(settings.mode) ? settings.mode : e.modes[0]
@@ -114,7 +123,7 @@ FocusScope {
     else if (ctrl && event.key === Qt.Key_Space && !event.isAutoRepeat) toggle()
     else if (ctrl && event.key === Qt.Key_H && !setup) history()
     else if (ctrl && event.key === Qt.Key_W) dismiss()
-    else if (ctrl && event.key === Qt.Key_M && !setup && page === "live") service.change({mic: !settings.mic})
+    else if (ctrl && event.key === Qt.Key_M && canConfigure && !setup && page === "live") service.change({mic: !settings.mic})
     else if (ctrl && event.key === Qt.Key_I && !setup && page === "live") service.change({insights: !settings.insights})
     else if (ctrl && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) live.zoom(1)
     else if (ctrl && event.key === Qt.Key_Minus) live.zoom(-1)
@@ -254,6 +263,7 @@ FocusScope {
 
       RowLayout {
         id: options
+        enabled: workspace.canConfigure
         visible: !workspace.browsing && !workspace.reading
         anchors.left: parent.left
         anchors.leftMargin: workspace.compact ? Style.space(10) :
@@ -310,10 +320,10 @@ FocusScope {
           Layout.minimumWidth: 0
         }
         Tool {
-          iconText: workspace.settings.mic ? "󰍬" : "󰍭"
-          hint: workspace.tr.t(workspace.settings.mic ? "micOff" : "micOn")
-          foreground: workspace.settings.mic ? workspace.accent : workspace.ink
-          active: workspace.settings.mic
+          iconText: workspace.current.mic ? "󰍬" : "󰍭"
+          hint: workspace.micChange || workspace.tr.t(workspace.current.mic ? "micOff" : "micOn")
+          foreground: workspace.current.mic ? workspace.accent : workspace.ink
+          active: workspace.current.mic
           onClicked: workspace.service.change({mic: !workspace.settings.mic})
         }
       }
@@ -400,7 +410,9 @@ FocusScope {
 
     Insights {
       service: workspace.service
-      visible: !workspace.setup && workspace.page === "live" && workspace.settings.insights
+      book: workspace.reading ? workspace.service.archive : workspace.service.live
+      visible: !workspace.setup && (workspace.reading ? book.notes.count > 0 :
+          workspace.page === "live" && workspace.settings.insights)
       Layout.fillWidth: true
       Layout.preferredHeight: Math.min(Style.space(90), Math.max(Style.space(44), workspace.height * 0.135))
     }
@@ -411,7 +423,7 @@ FocusScope {
     }
     RowLayout {
       id: footer
-      visible: !workspace.setup && !workspace.service.notice
+      visible: !workspace.setup
       Layout.fillWidth: true
       Layout.leftMargin: Style.space(10)
       Layout.rightMargin: Style.space(8)
@@ -424,80 +436,81 @@ FocusScope {
       }
       Label {
         text: workspace.privacy(workspace.receiving)
-        Layout.fillWidth: true
-        Layout.preferredWidth: 0
+        Layout.fillWidth: !workspace.message
+        Layout.preferredWidth: workspace.message ? implicitWidth : 0
         Layout.minimumWidth: 0
         font.pixelSize: Style.font.bodySmall
         opacity: 0.85
       }
-      Tool {
-        iconText: "󰻞"
-        hint: workspace.tr.t("showBoth")
-        visible: !workspace.browsing && (workspace.reading ? past.translating : live.translating) &&
-                 (!workspace.settings.showSource || !workspace.settings.showTarget)
-        onClicked: workspace.service.change({showSource: true, showTarget: true})
+      RowLayout {
+        visible: !workspace.message
+        spacing: footer.spacing
+        Tool {
+          iconText: "󰻞"
+          hint: workspace.tr.t("showBoth")
+          visible: !workspace.browsing && (workspace.reading ? past.translating : live.translating) &&
+                   (!workspace.settings.showSource || !workspace.settings.showTarget)
+          onClicked: workspace.service.change({showSource: true, showTarget: true})
+        }
+        Tool {
+          iconText: (workspace.reading ? past.columns : live.columns) ? "󰕰" : "󰕯"
+          hint: workspace.tr.t("choose.layout").arg(workspace.tr.t("layout." + workspace.settings.layout))
+          visible: !workspace.browsing
+          onClicked: workspace.pick(this, "layout")
+        }
+        Tool {
+          visible: !workspace.browsing && !workspace.tiny
+          hint: workspace.tr.t("smaller")
+          label: "A−"
+          onClicked: live.zoom(-1)
+        }
+        Tool {
+          visible: !workspace.browsing && !workspace.tiny
+          hint: workspace.tr.t("larger")
+          label: "A+"
+          onClicked: live.zoom(1)
+        }
+        Rule { visible: !workspace.tiny; Layout.preferredHeight: Style.space(16); Layout.margins: Style.space(4) }
+        Tool {
+          iconText: "󰌷"
+          label: workspace.compact ? "" : workspace.tr.t("connect")
+          hint: workspace.tr.t("connect")
+          onClicked: workspace.service.connectAgent()
+        }
+        Tool {
+          label: workspace.tiny ? "" : workspace.tr.t("insights")
+          iconText: workspace.tiny ? "󰌵" : ""
+          selected: workspace.settings.insights
+          hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")
+          visible: workspace.page === "live"
+          onClicked: workspace.service.change({insights: !workspace.settings.insights})
+        }
+        Ui.ToggleSwitch {
+          visible: workspace.page === "live" && !workspace.tiny
+          checked: workspace.settings.insights
+          trackHeight: Style.space(15)
+          onToggled: workspace.service.change({insights: !workspace.settings.insights})
+        }
+        Tool {
+          hint: workspace.tr.t("shortcuts")
+          iconText: "󰌌"
+          label: workspace.tiny ? "" : "F1"
+          onClicked: help.open()
+        }
       }
-      Tool {
-        iconText: (workspace.reading ? past.columns : live.columns) ? "󰕰" : "󰕯"
-        hint: workspace.tr.t("choose.layout").arg(workspace.tr.t("layout." + workspace.settings.layout))
-        visible: !workspace.browsing
-        onClicked: workspace.pick(this, "layout")
-      }
-      Tool {
-        visible: !workspace.browsing && !workspace.tiny
-        hint: workspace.tr.t("smaller")
-        label: "A−"
-        onClicked: live.zoom(-1)
-      }
-      Tool {
-        visible: !workspace.browsing && !workspace.tiny
-        hint: workspace.tr.t("larger")
-        label: "A+"
-        onClicked: live.zoom(1)
-      }
-      Rule { visible: !workspace.tiny; Layout.preferredHeight: Style.space(16); Layout.margins: Style.space(4) }
-      Tool {
-        iconText: "󰌷"
-        label: workspace.compact ? "" : workspace.tr.t("connect")
-        hint: workspace.tr.t("connect")
-        onClicked: workspace.service.connectAgent()
-      }
-      Tool {
-        label: workspace.tiny ? "" : workspace.tr.t("insights")
-        iconText: workspace.tiny ? "󰌵" : ""
-        selected: workspace.settings.insights
-        hint: workspace.tr.t(workspace.settings.insights ? "disableInsights" : "enableInsights")
-        visible: workspace.page === "live"
-        onClicked: workspace.service.change({insights: !workspace.settings.insights})
-      }
-      Ui.ToggleSwitch {
-        visible: workspace.page === "live" && !workspace.tiny
-        checked: workspace.settings.insights
-        trackHeight: Style.space(15)
-        onToggled: workspace.service.change({insights: !workspace.settings.insights})
-      }
-      Tool {
-        hint: workspace.tr.t("shortcuts")
-        iconText: "󰌌"
-        label: workspace.tiny ? "" : "F1"
-        onClicked: help.open()
-      }
-    }
-    RowLayout {
-      visible: !workspace.setup && !!workspace.service.notice
-      Layout.fillWidth: true
-      Layout.leftMargin: Style.space(10)
-      Layout.rightMargin: Style.space(8)
-      Layout.preferredHeight: Style.space(workspace.tiny ? 30 : 38)
       Label {
+        visible: !!workspace.message
         Layout.fillWidth: true
-        text: workspace.tr.t(workspace.service.notice)
+        Layout.minimumWidth: 0
+        text: workspace.message
+        horizontalAlignment: Text.AlignHCenter
         font.pixelSize: Style.font.bodySmall
         wrapMode: Text.Wrap
         maximumLineCount: 2
         color: workspace.accent
       }
       Tool {
+        visible: !!workspace.service.notice && !workspace.micChange
         iconText: "󰅖"
         hint: workspace.tr.t("dismiss")
         onClicked: workspace.service.notice = ""

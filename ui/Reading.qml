@@ -9,7 +9,7 @@ Item {
   readonly property var service: desk.service
   readonly property var settings: service.settings
   readonly property var book: archive ? service.archive : service.live
-  readonly property var config: archive ? book.config : settings
+  readonly property var config: archive ? book.config : service.current
   readonly property bool translating: archive ? book.target.count > 0 : config.mode === "translate"
   readonly property bool original: !translating || settings.showSource
   readonly property bool translated: translating && settings.showTarget
@@ -36,7 +36,7 @@ Item {
     stream: reading.book.source
     speakers: reading.book.speakers
     title: service.strings.t("original")
-    language: reading.desk.language(reading.config.source)
+    language: reading.desk.language(reading.desk.automatic(reading.config) ? "auto" : reading.config.source)
     waiting: service.strings.t(service.busy ? "waitingAudio" : "emptySource")
     both: reading.both
     visible: reading.original

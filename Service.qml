@@ -15,6 +15,15 @@ Item {
   property var settings: Data.settings({})
   property var engines: []
   readonly property var engine: engines.find(item => item.id === settings.engine) || null
+  // A request can wait behind a slow stream handover. Keep it separate
+  // from the device and provider that are actually handling audio.
+  property bool confirmed: false
+  property var pending: ({})
+  property bool configurationRefused: false
+  readonly property var current: confirmed && active ? live.config : settings
+  readonly property var receiving: engines.find(item => item.id === current.engine) || null
+  readonly property bool changingMic: active && current.mic !== settings.mic
+  readonly property bool changingEngine: active && current.engine !== settings.engine
   property bool loaded: false
   property bool loading: false
   property bool ready: false
@@ -42,8 +51,7 @@ Item {
 
   function run(args, callback, input = "", json = true, limit = 1048576) {
     const argv = args.slice()
-    // The search term can start with '-' and must stay after the option separator.
-    if (json) argv.splice(argv.includes("--") ? argv.indexOf("--") : argv.length, 0, "--json")
+    if (json) argv.push("--json")
     command.createObject(service, {
       argv: [executable].concat(argv),
       done: callback, input, json, limit, searching: args[0] === "sessions" && args[1] === "search"
@@ -56,12 +64,18 @@ Item {
     problem = ""
     run(["settings", "get"], (ok, values) => {
       ready = ok && !!values && typeof values === "object" && !Array.isArray(values)
-      if (ready) settings = Data.settings(values)
+      if (ready) settings = Data.settings(Object.assign({}, values, dirty))
       refreshEngines(() => {
         loading = false
         loaded = true
         if (!ready || !engines.length) problem = "load"
-        if (starting) begin()
+        if (starting) {
+          if (!ready || needsSetup) {
+            starting = false
+            setupRequested()
+          } else if (Object.keys(dirty).length) flush()
+          else launch()
+        } else if (ready && Object.keys(dirty).length) flush()
       })
     })
   }
@@ -116,6 +130,9 @@ Item {
     }
     settings = next
     if (configure && active && !stopping && Object.keys(patch).length) {
+      for (const key of Object.keys(patch)) {
+        if (key !== "insights") pending[key] = patch[key]
+      }
       engineProcess.write(JSON.stringify(Object.assign({cmd: "configure"}, patch)) + "\n")
     }
     saveTimer.restart()
@@ -126,11 +143,11 @@ Item {
   // Serialize saves, including the final divider position, before an engine
   // reads its initial configuration. Never overwrite a newer local change.
   function flush() {
-    if (writing || !ready) return
+    if (writing || !ready || loading) return
     saveTimer.stop()
     const names = Object.keys(dirty)
     if (!names.length) {
-      if (starting) launch()
+      if (starting) load()
       return
     }
     const patch = dirty
@@ -167,25 +184,27 @@ Item {
   }
 
   function begin() {
-    if (active) return
+    if (active || starting) return
     starting = true
-    if (!loaded) return
-    if (!ready || needsSetup) {
-      starting = false
-      setupRequested()
-      return
-    }
-    flush()
+    if (!loaded || loading) return
+    // The CLI or another window may have changed settings since we closed.
+    // Flush our own edits first, then read the complete settings just once.
+    if (!ready) load()
+    else flush()
   }
 
   function launch() {
     if (!starting || active || engineProcess.running) return
-    starting = false
+    confirmed = false
+    pending = ({})
+    configurationRefused = false
     active = true
+    starting = false
     ended = false
     stopping = false
     phase = "starting"
     problem = ""
+    notice = ""
     startedTimeout.start()
     engineProcess.running = true
   }
@@ -246,6 +265,31 @@ Item {
     onExited: (code, status) => service.finished(code !== 0 || status !== 0 || !service.ended)
   }
 
+  function configuration(e) {
+    if (!Data.validId(e.id) || !Data.code(e.engine) || !["transcribe", "translate"].includes(e.mode) ||
+        !Data.code(e.source) || !Data.code(e.target) || typeof e.mic !== "boolean") return
+    if (e.type === "session.started") {
+      live.reset()
+      sessionId = e.id
+      began = e.t
+      elapsed = Math.max(0, Math.floor(Date.now() / 1000 - began))
+      cost = null
+    } else if (e.id !== sessionId || !confirmed) return
+    live.accept(e)
+    confirmed = true
+    // A mic-only acknowledgement may arrive while the provider change is
+    // still pending (or vice versa). A refusal explicitly confirms a rollback.
+    const changes = {}
+    const refused = configurationRefused
+    configurationRefused = false
+    for (const k of ["engine", "mode", "source", "target", "mic"]) {
+      if (e.type === "config" && !refused && k in pending && pending[k] !== e[k]) continue
+      delete pending[k]
+      if (settings[k] !== e[k]) changes[k] = e[k]
+    }
+    if (Object.keys(changes).length) change(changes, false)
+  }
+
   function receive(line) {
     if (!line || line.length > 65536) return
     let e
@@ -253,23 +297,8 @@ Item {
     if (!Data.validEvent(e)) return
     switch (e.type) {
     case "session.started":
-      if (!Data.validId(e.id)) return
-      live.reset()
-      sessionId = e.id
-      began = e.t
-      elapsed = Math.max(0, Math.floor(Date.now() / 1000 - began))
-      cost = null
-      live.accept(e)
-      break
     case "config":
-      // A refused change returns the configuration still in use. Restore
-      // the controls and the saved defaults without echoing a new command.
-      if (e.id !== sessionId || !engines.some(info => info.id === e.engine) ||
-          !["transcribe", "translate"].includes(e.mode) || !Data.code(e.source) ||
-          !Data.code(e.target) || typeof e.mic !== "boolean") return
-      live.accept(e)
-      if (["engine", "mode", "source", "target", "mic"].some(k => e[k] !== settings[k]))
-        change({engine: e.engine, mode: e.mode, source: e.source, target: e.target, mic: e.mic}, false)
+      configuration(e)
       break
     case "partial":
     case "segment":
@@ -281,17 +310,20 @@ Item {
     case "state":
       if (!stopping && ["starting", "listening", "paused", "reconnecting", "stopping"].includes(e.state)) {
         phase = e.state
-        if (phase === "listening" && ["network", "rate-limited", "engine-refused"].includes(problem)) problem = ""
+        if (["listening", "paused"].includes(phase) && ["network", "rate-limited", "engine-refused", "no-audio-device"].includes(problem)) problem = ""
         if (phase === "reconnecting" && e.code) problem = Data.errorCode(e.code)
       }
       break
     case "error":
-      if (e.code === "overloaded" && !e.fatal) report("overloaded")
+      if (!e.fatal && ["no-key", "bad-key", "not-set-up", "unsupported-language"].includes(e.code))
+        configurationRefused = true
+      if (["overloaded", "missed"].includes(e.code) && !e.fatal) report(e.code)
       else problem = Data.errorCode(e.code)
       if (e.fatal) phase = "error"
       break
     case "session.ended":
       ended = true
+      if (e.complete === false) report("incomplete")
       if (e.reason === "error" && !problem) problem = "internal"
       if (began) elapsed = Math.max(0, Math.floor(e.t - began))
       began = 0
@@ -322,7 +354,7 @@ Item {
     cancelQuery()
     const token = queryId
     fetching = true
-    run(query ? ["sessions", "search", "--", query] : ["sessions", "list"], (ok, rows) => {
+    run(query ? ["sessions", "search", "-"] : ["sessions", "list"], (ok, rows) => {
       if (token !== queryId) return
       fetching = false
       if (!ok || !Array.isArray(rows)) {
@@ -331,7 +363,7 @@ Item {
       }
       sessions = rows.slice(0, 10000).filter(row => row && Data.validId(row.id) &&
           Number.isFinite(row.t) && row.t > 0 && row.t < 32503680000 && typeof row.preview === "string")
-    }, "", true, 8388608)
+    }, query, true, 8388608)
   }
 
   function readSession(id) {
@@ -341,7 +373,7 @@ Item {
     fetching = true
     run(["sessions", "show", id], (ok, rows) => {
       if (token !== queryId) return
-      if (!ok || !Array.isArray(rows) || rows.length > 100000) {
+      if (!ok || !Array.isArray(rows)) {
         fetching = false
         problem = "history"
         return
@@ -367,9 +399,31 @@ Item {
       service.cursor = end
       if (end === service.events.length) {
         service.cancelQuery()
+        if (service.archive.incomplete) service.report("incomplete")
         service.archiveReady()
       }
     }
+  }
+
+  // A capped pane can still copy every saved word. Only re-read the
+  // archive on explicit request, and discard the extra text after copying.
+  property bool copying: false
+  function copySession(side, withSpeakers) {
+    const id = archivedId
+    if (!Data.validId(id) || copying) return
+    copying = true
+    run(["sessions", "show", id], (ok, rows) => {
+      copying = false
+      if (archivedId !== id) return
+      if (!ok || !Array.isArray(rows)) {
+        problem = "history"
+        return
+      }
+      const lines = rows.filter(e => Data.validEvent(e) && e.type === "segment" &&
+          e.side === side && Data.segment(e)).sort(Data.compare)
+      copy(lines.map(e => withSpeakers && archive.speakers ?
+          strings.t("speakerLine").arg(strings.t(e.track)).arg(e.text) : e.text).join("\n\n"))
+    }, "", true, 33554432)
   }
 
   function removeSession(id, query) {

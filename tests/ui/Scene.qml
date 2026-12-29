@@ -24,7 +24,7 @@ ShellRoot {
       const top = view.mapToItem(panel.workspace, 0, 0)
       result.push({x: pos.x, y: pos.y, width: item.width, height: item.height, top: top.y,
         following: item.following, index: index, offset: row ? row.y - view.contentY : 0,
-        selected: item.selected, last: item.last, first: item.first, end: view.atYEnd})
+        words: row ? row.words : "", language: item.language, selected: item.selected, last: item.last, first: item.first, end: view.atYEnd})
       return
     }
     for (let child of item.children || []) panes(child, result)
@@ -34,9 +34,15 @@ ShellRoot {
     if (item.hint !== undefined) {
       const point = item.mapToItem(panel.workspace, item.width / 2, item.height / 2)
       result.push({name: item.kind || item.hint || item.label, x: point.x, y: point.y,
-                   enabled: item.enabled, focused: item.activeFocus})
+                   active: item.active, label: item.label, enabled: item.enabled, focused: item.activeFocus})
     }
     for (let child of item.children || []) controls(child, result)
+  }
+
+  function labels(item, result) {
+    if (!item || !item.visible) return
+    if (item.textFormat === Text.PlainText && item.text) result.push(item.text)
+    for (let child of item.children || []) labels(child, result)
   }
 
   // A private local probe avoids starting an entire Qt client to read each
@@ -49,6 +55,15 @@ ShellRoot {
       id: client
       parser: SplitParser {
         onRead: command => {
+          if (command === "labels") {
+            const text = []
+            scene.labels(panel.workspace, text)
+            client.write(JSON.stringify(text) + "\n")
+            client.flush()
+            client.connected = false
+            return
+          }
+          if (command[0] === "{") backend.receive(command)
           if (command === "again") panel.open('{"action":"start"}')
           if (command === "update") probe.update()
           client.write((command === "tools" ? probe.tools() : probe.read()) + "\n")

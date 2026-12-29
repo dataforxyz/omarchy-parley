@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
+import "Data.js" as Data
 
 Item {
   id: pane
@@ -53,6 +54,12 @@ Item {
 
   function copy(all) {
     if (!all && !selected) return
+    const entireSelection = selected && first === 0 && from === 0 && last === stream.count - 1 &&
+                            to === stream.get(last).words.length
+    if ((all || entireSelection) && archive && stream.truncated) {
+      service.copySession(stream === service.archive.source ? "source" : "target", all)
+      return
+    }
     const lines = []
     const start = all ? 0 : first
     const end = all ? stream.count - 1 : last
@@ -114,6 +121,17 @@ Item {
     function onRevisionChanged() {
       if (pane.following) Qt.callLater(pane.stick)
     }
+    function onShifted(from, to) {
+      pane.anchorRow = Data.shifted(pane.anchorRow, from, to)
+      pane.headRow = Data.shifted(pane.headRow, from, to)
+    }
+    function onTrimmed(amount) {
+      if (pane.first < amount) pane.clearSelection()
+      else {
+        pane.anchorRow -= amount
+        pane.headRow -= amount
+      }
+    }
     function onEpochChanged() {
       pane.clearSelection()
       if (!pane.stream.count) pane.following = !pane.archive
@@ -140,7 +158,7 @@ Item {
       color: pane.accent
     }
     Label {
-      text: pane.language
+      text: pane.stream.truncated ? pane.tr.t("recent") : pane.language
       opacity: 0.72
       leftPadding: Style.space(4)
       Layout.fillWidth: true
@@ -165,7 +183,7 @@ Item {
       Tool {
         iconText: "󰆏"
         visible: pane.stream.count > 0 && (!pane.narrow || pane.following || pane.archive)
-        hint: pane.tr.t("copyAll")
+        hint: pane.tr.t(pane.stream.truncated && !pane.archive ? "copyRecent" : "copyAll")
         onClicked: pane.copy(true)
       }
       Tool {
