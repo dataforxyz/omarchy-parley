@@ -43,7 +43,8 @@ function engines(values) {
     if (!sources.length || !modes.length) continue
     out.push({id: item.id, label: item.label.slice(0, 80), provider: item.provider,
               leaves: item.leaves_computer !== false, key: item.key, cost: item.cost_per_hour || {},
-              available: item.available, sources, targets, modes})
+              available: item.available, sources, targets, modes,
+              sourceModes: Array.isArray(item.source_modes) ? modes.filter(m => item.source_modes.includes(m)) : modes})
   }
   return out
 }
@@ -62,4 +63,27 @@ function errorCode(value) {
   return ["no-key", "bad-key", "no-credit", "rate-limited", "network", "no-audio-device",
           "engine-refused", "not-set-up", "unsupported-language", "already-running",
           "insights-off"].includes(value) ? value : "internal"
+}
+
+function segment(e) {
+  return (e.side === "source" || e.side === "target") &&
+      (e.track === "me" || e.track === "them") &&
+      Number.isSafeInteger(e.seg) && e.seg >= 0 &&
+      typeof e.text === "string" && e.text.length <= 8192
+}
+
+function startOf(e) {
+  return Number.isFinite(e.start) && e.start >= 0 ? e.start : e.t
+}
+
+function compare(a, b) {
+  return startOf(a) - startOf(b) || a.seg - b.seg
+}
+
+// Map both selection endpoints and unfinished paragraphs through a row edit.
+function shifted(index, from, to) {
+  if (index === from && from >= 0) return to
+  if (from >= 0 && index > from) index--
+  if (index >= to) index++
+  return index
 }

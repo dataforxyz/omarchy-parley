@@ -45,7 +45,7 @@ class Display:
     def __init__(self, work, scene, size, scale, theme, language):
         self.work = work
         self.scene = scene
-        self.host = scene == "host"
+        self.host = scene in ("host", "host-recording")
         self.processes = []
         self.log = work / "render.log"
         self.config = work / "shell"
@@ -130,6 +130,9 @@ class Display:
             with client.makefile() as stream:
                 return json.loads(stream.readline())
 
+    def event(self, kind, **fields):
+        return self.probe(json.dumps(dict(v=1, t=time.time(), type=kind, **fields)))
+
     def tools(self):
         return self.probe("tools")
 
@@ -195,16 +198,19 @@ class Display:
             self.wait(lambda: self.ipc("shell", "summon", PLUGIN, '{"action":"start"}', check=False) == "ok")
             self.wait(lambda: any(row.get("ready") for row in self.calls()))
         else:
-            self.until(lambda s: s["loaded"] and (s["count"] or self.scene in ("empty", "first", "history", "archive")))
-            if self.scene in ("history", "archive"):
+            self.until(lambda s: s["loaded"] and (s["count"] or self.scene in ("empty", "first", "history", "archive", "speakers", "named")))
+            if self.scene in ("history", "archive", "speakers", "named"):
                 self.keys("h", ctrl=True)
                 self.until(lambda s: s["history"] and not s["fetching"])
-                if self.scene == "archive":
+                if self.scene in ("archive", "speakers", "named"):
                     self.keys("Return")
                     self.until(lambda s: s["page"] == "archive")
             elif self.scene not in ("first", "empty", "crash", "error"):
                 self.wait(lambda: any(row.get("ready") for row in self.calls()))
                 self.until(lambda s: len(s["panes"]) == 2 and all(p["end"] for p in s["panes"]))
+                if self.scene == "incomplete":
+                    self.keys("space", ctrl=True)
+                    self.until(lambda s: s["phase"] == "idle")
                 if self.scene == "scroll":
                     self.pointer(160, 144, "press button4", "press button4", "press button4")
                     self.until(lambda s: not s["panes"][0]["following"])

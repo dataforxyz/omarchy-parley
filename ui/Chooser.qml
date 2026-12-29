@@ -7,8 +7,10 @@ Tool {
   required property string kind
   property bool compact: false
   readonly property var config: desk.service.settings
-  readonly property string value: config[kind] || ""
-  label: kind === "engine" ? (desk.service.engine ? desk.service.engine.label : value)
+  readonly property bool automatic: kind === "source" && desk.automatic(config)
+  readonly property string value: automatic ? "auto" : config[kind] || ""
+  enabled: !automatic
+  label: kind === "engine" ? (desk.receiving ? desk.receiving.label : value)
        : kind === "mode" ? desk.tr.t(value)
        : kind === "layout" ? desk.tr.t("layout." + value)
        : compact && value !== "auto" ? value.toUpperCase() : desk.language(value)
@@ -22,6 +24,7 @@ Tool {
     anchors.right: parent.right
     anchors.rightMargin: Style.space(4)
     anchors.verticalCenter: parent.verticalCenter
+    visible: !button.automatic
     text: "󰅀"
     opacity: 0.8
   }

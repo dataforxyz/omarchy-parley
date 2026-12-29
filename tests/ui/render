@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 from harness import display
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("scene", choices="live long empty first history archive insights scroll error crash paused reconnecting markup rtl host".split())
+parser.add_argument("scene", choices="live recording speakers named auto order incomplete host-recording long empty first history archive insights scroll error crash paused reconnecting markup rtl host".split())
 parser.add_argument("size", help="physical pixels, e.g. 980x620")
 parser.add_argument("scale", type=int)
 parser.add_argument("theme")

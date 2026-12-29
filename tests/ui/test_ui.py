@@ -56,6 +56,234 @@ tools = ("sway", "swaymsg", "qs", "quickshell", "wtype", "grim", "wl-paste")
 
 @unittest.skipUnless((OMARCHY / "shell").exists() and all(map(shutil.which, tools)), "Omarchy and headless sway required")
 class Window(unittest.TestCase):
+    def test_regression_fresh_start(self):
+        with display("empty") as d:
+            d.keys("w", ctrl=True)
+            d.until(lambda s: not s["loaded"])
+            (d.work / "prefs").write_text(json.dumps(dict(mic=True, target="fr", textSize=21)))
+            d.probe("again")
+            state = d.until(lambda s: s["phase"] == "listening")
+            self.assertEqual((True, "fr", 21), tuple(state["settings"][k] for k in ("mic", "target", "textSize")))
+            self.assertTrue(any(b["name"] == "Stop including my microphone" and b["active"] for b in d.tools()))
+
+    def test_regression_confirmed(self):
+        with display() as d:
+            state = d.event("session.started", id="2026-06-24_090000", engine="google-live",
+                            mode="transcribe", mic=False, target="fr", source="es")
+            self.assertFalse(state["settings"]["mic"])
+            self.assertEqual("google-live", state["settings"]["engine"])
+            self.assertIn("Audio goes to Google", d.probe("labels"))
+            state = d.event("config", id="2026-06-24_090000", engine="openai-live",
+                            mode="translate", mic=True, target="en", source="es")
+            self.assertTrue(state["settings"]["mic"])
+
+    def test_regression_pending(self):
+        with display() as d:
+            for current, action in [(True, "Turning microphone off…"), (False, "Turning microphone on…")]:
+                hold = d.work / "hold"
+                hold.touch()
+                if current:
+                    d.click("engine")
+                    d.keys("Down", "Down", "Return")
+                    d.wait(lambda: any(entry.get("command", {}).get("engine") == "google-live" for entry in d.calls()))
+                    self.assertEqual("OpenAI Live", next(b["label"] for b in d.tools() if b["name"] == "engine"))
+                    self.assertIn("Audio goes to OpenAI", d.probe("labels"))
+                d.keys("m", ctrl=True)
+                d.until(lambda s: s["settings"]["mic"] != current)
+                mic = next(b for b in d.tools() if b["name"] == action)
+                self.assertEqual(current, mic["active"])
+                self.assertIn(action, d.probe("labels"))
+                hold.unlink()
+                next_hint = "Include my microphone as a separate track" if current else "Stop including my microphone"
+                d.wait(lambda: any(b["name"] == next_hint and b["active"] != current for b in d.tools()))
+
+    def test_regression_warnings(self):
+        with display() as d:
+            for code in ("missed", "overloaded"):
+                with self.subTest(code=code):
+                    state = d.event("error", code=code, fatal=False)
+                    self.assertEqual(("", "listening"), (state["problem"], state["phase"]))
+                    self.assertIn("words may be missing", " ".join(d.probe("labels")))
+                    self.assertIn("Audio goes to OpenAI", d.probe("labels"))
+            d.event("session.ended", complete=False, saved=True, reason="stopped")
+            self.assertIn("end of the call", " ".join(d.probe("labels")))
+
+    def test_regression_device(self):
+        with display() as d:
+            self.assertEqual("no-audio-device", d.event("state", state="reconnecting", code="no-audio-device")["problem"])
+            self.assertEqual("", d.event("state", state="listening")["problem"])
+
+    def test_regression_order(self):
+        with display("order") as d:
+            for page in ("live", "archive"):
+                if page == "archive":
+                    d.keys("h", ctrl=True)
+                    d.until(lambda s: s["history"] > 0)
+                    d.keys("Return")
+                    d.until(lambda s: s["page"] == "archive")
+                with self.subTest(page=page):
+                    source, target = d.state()["panes"]
+                    self.assertTrue(source["words"].startswith("¿Cómo vamos"))
+                    self.assertTrue(target["words"].startswith("How are"))
+                    d.click("Copy entire pane")
+                    text = d.clipboard()
+                    self.assertLess(text.index("Ya terminamos"), text.index("¿Podemos"))
+
+    def test_regression_anchor(self):
+        with display("scroll") as d:
+            before = d.state()["panes"][0]
+            self.assertGreater(before["index"], 0)
+            part = dict(seg=1000, side="source", track="them", text="A question")
+            d.event("partial", **part)
+            d.event("segment", **part, start=1, end=2)
+            time.sleep(.18)
+            after = d.state()["panes"][0]
+            self.assertEqual(before["index"]+1, after["index"])
+            self.assertEqual((before["words"], before["offset"]), (after["words"], after["offset"]))
+            d.click("Copy entire pane")
+            self.assertEqual(1, d.clipboard().count("A question"))
+            self.assertIn("A question", d.clipboard().split("\n")[0])
+
+    def test_regression_auto(self):
+        with display("auto") as d:
+            def source():
+                return next(b for b in d.tools() if b["name"] == "source")
+            self.assertFalse(source()["enabled"])
+            self.assertEqual("Auto", source()["label"])
+            self.assertEqual("Auto", d.state()["panes"][0]["language"])
+            d.click("mode")
+            d.keys("Down", "Return")
+            d.until(lambda s: s["settings"]["mode"] == "transcribe")
+            self.assertEqual("Spanish", source()["label"])
+            self.assertTrue(source()["enabled"])
+
+    def test_regression_duration_and_search(self):
+        with display("history") as d:
+            with self.subTest("duration"):
+                self.assertIn("10:25", d.probe("labels"))
+            d.keys(text="plaza")
+            d.until(lambda s: s["history"] == 1)
+            self.assertIn({"args": ["sessions", "search", "-"]}, d.calls())
+            self.assertNotIn("plaza", str(d.calls()))
+
+    def test_regression_insight(self):
+        with display("archive") as d:
+            self.assertIn("Bring a camera to compare the signs.", d.probe("labels"))
+            d.click("Copy insight")
+            self.assertEqual("Bring a camera to compare the signs.", d.clipboard())
+
+    def test_regression_full_copy(self):
+        with display("history") as d:
+            (d.work / "large").touch()
+            d.keys("Return")
+            d.until(lambda s: s["page"] == "archive")
+            d.click("Copy entire pane")
+            d.until(lambda s: s["notice"] == "copied")
+            text = d.clipboard().split("\n\n")
+            self.assertEqual(32002, len(text))
+            self.assertIn("Line 0", text[0])
+            self.assertIn("Line 32001", text[-1])
+            self.assertIn("Recent text only", d.probe("labels"))
+
+    def test_audio_choice_and_indicator(self):
+        with display("empty") as d:
+            self.assertFalse(d.state()["settings"]["saveAudio"])
+            d.click("Setup")
+            self.assertIn("consent", " ".join(d.probe("labels")))
+            d.click("Save audio")
+            d.click("Start listening")
+            d.until(lambda s: s["phase"] == "listening" and s["recording"])
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.click("Copy entire pane")
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.keys("h", ctrl=True)
+            d.until(lambda s: s["page"] == "history")
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.click("Stop")
+            d.until(lambda s: s["phase"] == "idle" and not s["recording"])
+            self.assertNotIn("Saving audio", " ".join(d.probe("labels")))
+            self.assertFalse(any("saveAudio" in row.get("command", {}) for row in d.calls()))
+            self.assertTrue(json.loads((d.work / "prefs").read_text())["saveAudio"])
+
+    def test_audio_event(self):
+        with display() as d:
+            self.assertFalse(d.state()["recording"])
+            d.event("audio", track="them", file="audio-them.wav", start=time.time(), rate=16000)
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+            d.event("state", state="paused")
+            self.assertIn("Saving audio", " ".join(d.probe("labels")))
+        with display("archive") as d:
+            self.assertFalse(any(b["name"] == "Identify speakers" for b in d.tools()))
+
+    def test_identify_speakers(self):
+        with display("speakers") as d:
+            d.click("Identify speakers")
+            d.wait(lambda: any("800 MB" in label for label in d.probe("labels")))
+            self.assertNotIn("--yes", str(d.calls()))
+            d.click("Download")
+            d.until(lambda s: s["downloading"])
+            d.click("Cancel")
+            d.until(lambda s: not s["downloading"])
+            self.assertFalse((d.work / "voices").exists())
+            d.click("Download")
+            d.until(lambda s: s["available"])
+            d.click("Auto")
+            d.keys(text="2")
+            hold = d.work / "hold"
+            hold.touch()
+            d.keys("Return")
+            d.until(lambda s: s["identifying"] and s["fraction"] > 0)
+            self.assertIn({"args": ["speakers", "2026-06-24_090000", "--count", "2"]}, d.calls())
+            self.assertIn("Identifying", " ".join(d.probe("labels")))
+            d.click("Cancel")
+            d.until(lambda s: not s["identifying"])
+            self.assertFalse(d.state()["identified"])
+            hold.unlink()
+            d.click("Identify speakers")
+            d.click("Identify")
+            d.until(lambda s: s["identified"])
+            self.assertIn({"args": ["speakers", "2026-06-24_090000"]}, d.calls())
+            d.click("Copy entire pane")
+            self.assertIn("Speaker 1: ¿Cómo", d.clipboard())
+            self.assertIn("Speaker 2: ¿Podemos", d.clipboard())
+            self.assertIn("Them: Me gustaría", d.clipboard())
+            self.assertIn("Me: Ya terminamos", d.clipboard())
+
+    def test_rename_speaker(self):
+        with display("named", "920x594", theme="catppuccin-latte") as d:
+            d.until(lambda s: s["identified"])
+            for _ in range(20):
+                if any(b["focused"] and b["name"] == "Rename Speaker 1" for b in d.tools()):
+                    break
+                d.keys("Tab")
+            else:
+                self.fail("Speaker label is not keyboard accessible")
+            d.keys("Return")
+            d.keys(text="<Sol>")
+            d.keys("Return")
+            d.wait(lambda: sum(b["name"] == "Rename <Sol>" for b in d.tools()) >= 2)
+            self.assertNotIn("<Sol>", str(d.calls()) + d.log.read_text())
+            self.assertIn({"args": ["speakers", "2026-06-24_090000", "--name", "1"]}, d.calls())
+            d.click("Copy entire pane")
+            self.assertIn("<Sol>: ¿Cómo", d.clipboard())
+            d.keys("Escape")
+            d.until(lambda s: s["page"] == "history" and not s["fetching"])
+            d.keys("Return")
+            d.until(lambda s: s["page"] == "archive" and s["identified"])
+            d.click("Rename <Sol>")
+            d.keys("BackSpace", "Return")
+            d.wait(lambda: any(b["name"] == "Rename Speaker 1" for b in d.tools()))
+
+    def test_speaker_failure(self):
+        with display("named", "420x260", language="es") as d:
+            d.until(lambda s: s["identified"])
+            (d.work / "fail").write_text("no-audio")
+            d.click("Identificar voces")
+            d.click("Identificar")
+            d.until(lambda s: s["problem"] == "no-audio")
+            self.assertTrue(d.state()["identified"])
+            self.assertIn("No se encontró la grabación", " ".join(d.probe("labels")))
+
     def test_long_call(self):
         with display("long") as d:
             self.assertEqual(4200, d.state()["count"])
@@ -103,7 +331,7 @@ class Window(unittest.TestCase):
             self.assertGreater(state["settings"]["split"], .67)
             self.assertGreater(state["panes"][0]["width"], 650)
             d.keys("Left")
-            self.assertLess(d.state()["settings"]["split"], state["settings"]["split"])
+            d.until(lambda s: s["settings"]["split"] < state["settings"]["split"])
             x = d.state()["panes"][0]["width"] + 6
             for _ in range(2):
                 d.pointer(x, 265, "press button1", "release button1")

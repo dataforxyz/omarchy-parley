@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
+import "Data.js" as Data
 
 Item {
   id: pane
@@ -9,7 +10,9 @@ Item {
   required property var stream
   required property string title
   required property string language
-  required property bool speakers
+  required property var book
+  readonly property bool speakers: book.labels
+  signal rename(var control, int number)
   required property bool archive
   required property bool both
   required property string waiting
@@ -53,13 +56,19 @@ Item {
 
   function copy(all) {
     if (!all && !selected) return
+    const entireSelection = selected && first === 0 && from === 0 && last === stream.count - 1 &&
+                            to === stream.get(last).words.length
+    if ((all || entireSelection) && archive && stream.truncated) {
+      service.copySession(stream === service.archive.source ? "source" : "target", all)
+      return
+    }
     const lines = []
     const start = all ? 0 : first
     const end = all ? stream.count - 1 : last
     for (let i = start; i <= end; ++i) {
       const entry = stream.get(i)
       const line = entry.words.slice(!all && i === start ? from : 0, !all && i === end ? to : undefined)
-      lines.push(speakers && all ? tr.t("speakerLine").arg(tr.t(entry.track)).arg(line) : line)
+      lines.push(speakers && all ? book.line(entry.track, entry.seg, line, tr) : line)
     }
     service.copy(lines.join("\n\n"))
   }
@@ -114,6 +123,17 @@ Item {
     function onRevisionChanged() {
       if (pane.following) Qt.callLater(pane.stick)
     }
+    function onShifted(from, to) {
+      pane.anchorRow = Data.shifted(pane.anchorRow, from, to)
+      pane.headRow = Data.shifted(pane.headRow, from, to)
+    }
+    function onTrimmed(amount) {
+      if (pane.first < amount) pane.clearSelection()
+      else {
+        pane.anchorRow -= amount
+        pane.headRow -= amount
+      }
+    }
     function onEpochChanged() {
       pane.clearSelection()
       if (!pane.stream.count) pane.following = !pane.archive
@@ -140,7 +160,7 @@ Item {
       color: pane.accent
     }
     Label {
-      text: pane.language
+      text: pane.stream.truncated ? pane.tr.t("recent") : pane.language
       opacity: 0.72
       leftPadding: Style.space(4)
       Layout.fillWidth: true
@@ -165,7 +185,7 @@ Item {
       Tool {
         iconText: "󰆏"
         visible: pane.stream.count > 0 && (!pane.narrow || pane.following || pane.archive)
-        hint: pane.tr.t("copyAll")
+        hint: pane.tr.t(pane.stream.truncated && !pane.archive ? "copyRecent" : "copyAll")
         onClicked: pane.copy(true)
       }
       Tool {
@@ -179,6 +199,9 @@ Item {
 
   ListView {
     id: list
+    // Only interactive speaker labels intercept pointer input above the
+    // selection surface. Paragraphs pass it through, including double clicks.
+    z: 1
     anchors.top: caption.bottom
     anchors.bottom: parent.bottom
     width: parent.width
@@ -195,27 +218,50 @@ Item {
       id: paragraph
       required property int index
       required property string track
+      required property double seg
+      readonly property int number: pane.book.number(track, seg)
+      readonly property string speaker: pane.book.label(track, seg, pane.tr)
       required property string words
       required property bool partial
       property alias editor: body
       width: list.width
       height: body.y + body.implicitHeight + (pane.shortPane ? Style.space(4) : Math.round(pane.size * 0.85))
       readonly property bool inlineSpeaker: width >= Style.space(290)
-      readonly property int gutter: pane.speakers && inlineSpeaker ? Style.space(pane.shortPane ? 42 : 56) : 0
+      readonly property int gutter: pane.speakers && inlineSpeaker ? Style.space(pane.book.identified ? 88 : pane.shortPane ? 42 : 56) : 0
 
       Label {
-        visible: pane.speakers
+        visible: pane.speakers && !paragraph.number
         anchors.left: parent.left
         anchors.leftMargin: pane.margin
         y: paragraph.inlineSpeaker ? Math.round((pane.size - font.pixelSize) * 0.65) : 0
-        text: pane.tr.t(paragraph.track)
+        text: paragraph.speaker
         font.bold: true
         font.pixelSize: Style.font.bodySmall
         color: paragraph.track === "me" ? pane.accent : pane.ink
         opacity: paragraph.track === "me" ? 1 : 0.76
       }
+      Loader {
+        active: paragraph.number > 0
+        anchors.left: parent.left
+        anchors.leftMargin: pane.margin - Style.space(3)
+        y: paragraph.inlineSpeaker ? Math.round((pane.size - Style.space(16)) / 2) : -Style.space(2)
+        sourceComponent: Tool {
+          label: paragraph.speaker
+          hint: pane.tr.t("rename").arg(label)
+          width: Style.space(84)
+          height: Style.space(20)
+          horizontalPadding: Style.space(2)
+          leftAlign: true
+          fontSize: Style.font.bodySmall
+          foreground: pane.accent
+          activeFocusOnTab: paragraph.y + parent.y >= list.contentY &&
+              paragraph.y + parent.y + height <= list.contentY + list.height
+          onClicked: pane.rename(this, paragraph.number)
+        }
+      }
       TextEdit {
         id: body
+        enabled: false
         LayoutMirroring.enabled: false
         x: pane.margin + (Commons.I18n.rightToLeft ? 0 : paragraph.gutter)
         y: pane.speakers && !paragraph.inlineSpeaker ? Style.space(18) : 0
@@ -332,6 +378,7 @@ Item {
   // rows arrive. This keeps the reading position fixed when the thumb shrinks.
   MouseArea {
     id: rail
+    z: 2
     anchors.top: list.top
     anchors.bottom: list.bottom
     anchors.right: parent.right

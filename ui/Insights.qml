@@ -7,9 +7,10 @@ import qs.Ui as Ui
 Item {
   id: insights
   required property var service
+  required property var book
   readonly property var tr: service.strings
   property int index: 0
-  readonly property int count: service.live.notes.count
+  readonly property int count: book.notes.count
   readonly property bool compact: width < Style.space(610)
   onCountChanged: index = Math.max(0, count - 1)
 
@@ -48,7 +49,7 @@ Item {
       Label {
         id: line
         width: parent.width
-        text: insights.index < insights.count ? insights.service.live.notes.get(insights.index).words : insights.tr.t("waitingInsight")
+        text: insights.index < insights.count ? insights.book.notes.get(insights.index).words : insights.tr.t("waitingInsight")
         y: Math.max(0, (view.height - implicitHeight) / 2)
         font.pixelSize: Style.font.subtitle
         wrapMode: Text.Wrap

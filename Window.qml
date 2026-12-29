@@ -40,7 +40,13 @@ Item {
   function close() {
     startRequested = false
     opened = false
-    if (service) service.stop()
+    if (service) {
+      service.stop()
+      service.cancelQuery()
+      service.speakers.cancel()
+      service.speakerModels.cancel()
+      service.localModels.cancel()
+    }
     window.visible = false
   }
 
