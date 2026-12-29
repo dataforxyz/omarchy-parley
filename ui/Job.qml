@@ -1,14 +1,13 @@
 import QtQuick
 import Quickshell.Io
 
-// Both local model installation and speaker identification report progress
-// as JSON lines. A cancelled run leaves the previous result intact.
+// Local jobs report progress and one terminal result as JSON lines.
 Item {
   id: job
   required property var service
   readonly property bool running: process.running
   property bool cancelled: false
-  property bool completed: false
+  property var completed: null
   property string error: ""
   signal progress(var event)
   signal finished(bool success)
@@ -16,7 +15,7 @@ Item {
   function start(args) {
     if (running) return
     cancelled = false
-    completed = false
+    completed = null
     error = ""
     process.command = [service.executable].concat(args, ["--json"])
     process.running = true
@@ -36,7 +35,7 @@ Item {
         try { e = JSON.parse(line) } catch (err) { return }
         if (!e) return
         if (e.type === "progress") job.progress(e)
-        if (e.type === "done") job.completed = true
+        if (e.type === "done") job.completed = e
         if (e.type === "error") job.error = typeof e.code === "string" ? e.code : "internal"
       }
     }

@@ -180,6 +180,7 @@ Item {
     }
     Label {
       text: pane.stream.truncated ? pane.tr.t("recent") : pane.language
+      visible: pane.width >= Style.space(170) || pane.stream.truncated
       opacity: 0.9
       leftPadding: Style.space(4)
       Layout.fillWidth: true
@@ -335,8 +336,9 @@ Item {
   Label {
     anchors.centerIn: list
     width: parent.width - pane.margin * 2
+    height: list.height
     horizontalAlignment: Text.AlignHCenter
-    visible: !pane.stream.count
+    visible: !pane.stream.count && height >= font.pixelSize
     text: {
       if (pane.archive) return pane.tr.t("emptyArchive")
       const phase = pane.service.phase
@@ -346,7 +348,7 @@ Item {
       return pane.tr.t(phase === "listening" ? "waitingAudio" : "state." + phase)
     }
     opacity: 0.9
-    font.pixelSize: Style.font.subtitle
+    font.pixelSize: pane.shortPane ? Style.font.bodySmall : Style.font.subtitle
     wrapMode: Text.Wrap
     maximumLineCount: 2
   }

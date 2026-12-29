@@ -5,7 +5,7 @@ import qs.Commons as Commons
 
 Popup {
   id: help
-  property bool shortcuts: false
+  property alias shortcuts: tabs.second
   preferredWidth: 530
   height: Math.min(room, contentItem.implicitHeight + 2 * padding)
   onOpened: list.forceActiveFocus()
@@ -19,22 +19,7 @@ Popup {
     spacing: Style.space(10)
     LayoutMirroring.enabled: Commons.I18n.rightToLeft
     LayoutMirroring.childrenInherit: true
-    RowLayout {
-      Repeater {
-        model: ["guide", "shortcuts"]
-        Tool {
-          required property string modelData
-          required property int index
-          label: help.tr.t(modelData)
-          Accessible.role: Accessible.PageTab
-          Accessible.selected: selected
-          selected: help.shortcuts === (index === 1)
-          onClicked: help.shortcuts = index === 1
-        }
-      }
-      Item { Layout.fillWidth: true }
-      Tool { iconText: "󰅖"; hint: help.tr.t("closeHelp"); onClicked: help.close() }
-    }
+    PopupTabs { id: tabs; popup: help; titles: ["guide", "shortcuts", "closeHelp"] }
     Rule { Layout.fillWidth: true }
     ScrollList {
       id: list
@@ -55,7 +40,7 @@ Popup {
         else event.accepted = false
       }
       model: help.shortcuts ? [
-        ["Ctrl+Space", "record"], ["Ctrl+M", "mic"], ["Ctrl+H", "history"], ["Ctrl+I", "insights"],
+        ["Ctrl+Space", "record"], ["Ctrl+,", "settings"], ["Ctrl+M", "mic"], ["Ctrl+H", "history"], ["Ctrl+I", "insights"],
         ["Ctrl++ / −", "zoom"], ["Ctrl+0", "reset"], ["Tab / Shift+Tab", "focus"],
         ["← ↑ → ↓ / Enter", "resize"], ["PgUp / PgDn", "scroll"], ["Home / End", "jump"],
         ["Ctrl+A / Ctrl+C", "copy"], ["Esc", "escape"], ["Ctrl+W", "close"]

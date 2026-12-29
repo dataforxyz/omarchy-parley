@@ -46,7 +46,8 @@ FocusScope {
   readonly property real popupInset: recording ? Style.space(44) : 0
   readonly property bool compact: width < Style.space(recording || willRecord ? 1040 : 920)
   readonly property bool tiny: width < Style.space(580)
-  readonly property bool showUsage: !inHistory && !(tiny && (recording || willRecord))
+  readonly property bool cramped: width < Style.space(370)
+  readonly property bool showUsage: !cramped && !inHistory && !(tiny && (recording || willRecord))
   readonly property color ink: Commons.Color.foreground
   readonly property color accent: readable(Commons.Color.accent)
   readonly property color urgent: readable(Commons.Color.urgent)
@@ -109,6 +110,11 @@ FocusScope {
   function pick(button, kind) { picker.show(button, kind) }
   function rename(number) { names.edit(number) }
   function showHelp() { help.open() }
+  function showSettings() {
+    if (picker.visible || identify.visible || names.visible) return
+    help.close()
+    if (!preferences.visible) preferences.open()
+  }
   function goLive() {
     identify.close()
     names.close()
@@ -144,6 +150,7 @@ FocusScope {
     function onArchiveReady() { workspace.page = "archive" }
     function onActiveChanged() {
       if (workspace.service.active) {
+        preferences.close()
         workspace.setup = false
         workspace.goLive()
       }
@@ -157,10 +164,21 @@ FocusScope {
   }
   WindowKey { sequence: "Ctrl+W"; onActivated: workspace.dismiss() }
   WindowKey {
+    sequence: "Ctrl+,"
+    onActivated: {
+      picker.close()
+      if (preferences.visible) preferences.close()
+      else workspace.showSettings()
+    }
+  }
+  WindowKey {
     sequence: "F1"
     onActivated: {
       if (help.opened) help.close()
-      else if (!picker.opened && !identify.opened && !names.opened) help.open()
+      else if (!picker.visible && !identify.visible && !names.visible) {
+        preferences.close()
+        help.open()
+      }
     }
   }
   WindowKey {
@@ -168,6 +186,11 @@ FocusScope {
     onActivated: {
       picker.close()
       help.close()
+      if (workspace.service.audioCheck.running) {
+        workspace.service.audioCheck.cancel()
+        return
+      }
+      if (preferences.visible && !workspace.service.busy) preferences.close()
       if (workspace.service.busy || !(identify.opened || names.opened)) workspace.toggle()
     }
   }
@@ -220,6 +243,7 @@ FocusScope {
   SpeakerDialog { id: identify; desk: workspace }
   NameDialog { id: names; desk: workspace }
   Help { id: help; desk: workspace }
+  Preferences { id: preferences; desk: workspace }
 
   ColumnLayout {
     anchors.fill: parent
@@ -252,6 +276,7 @@ FocusScope {
             onClicked: workspace.toggle()
           }
           Label {
+            visible: !workspace.cramped || !(workspace.recording || workspace.willRecord)
             text: workspace.tr.t(workspace.inHistory ? "history" : "state." + workspace.service.phase)
             font.bold: true
           }
@@ -259,7 +284,7 @@ FocusScope {
             visible: workspace.recording || workspace.willRecord
             color: workspace.recording ? workspace.urgent : workspace.ink
             font.bold: true
-            text: workspace.recording ? "󰑊 " + workspace.tr.t("recording") : workspace.tr.t("willSave")
+            text: workspace.recording ? "󰑊 " + workspace.tr.t(workspace.cramped ? "bar.recording" : "recording") : workspace.tr.t("willSave")
           }
           Label {
             visible: workspace.showUsage && (workspace.service.active || workspace.service.elapsed > 0)
@@ -299,10 +324,9 @@ FocusScope {
             onClicked: workspace.history()
           }
           Tool {
-            visible: !workspace.service.busy
             iconText: "󰒓"
-            hint: workspace.tr.t("setup")
-            onClicked: workspace.setup = true
+            hint: workspace.tr.t("settings")
+            onClicked: workspace.showSettings()
           }
         }
       }
@@ -412,6 +436,8 @@ FocusScope {
               workspace.reading && workspace.service.archive.audio && workspace.service.archive.saved &&
               workspace.service.problem !== "no-audio" ? "savedRecording" : "localHistory")
           font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.Wrap
+          maximumLineCount: 2
         }
         Label {
           visible: !!workspace.message

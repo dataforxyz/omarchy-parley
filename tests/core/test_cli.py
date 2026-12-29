@@ -90,9 +90,10 @@ class Cli(PrivateHome, unittest.TestCase):
 
     def test_summon_without_shell(self):
         self.script("omarchy-shell", """printf '%s\\n' "$@" > "$HOME/args"; echo ok""")
-        self.cli(CLI, "start")
-        self.assertEqual((self.root / "args").read_text().splitlines(),
-                         ["shell", "summon", paths.PLUGIN_ID, '{"action":"start"}'])
+        for args in (["start"], ["settings", "open"]):
+            self.cli(CLI, *args)
+            self.assertEqual((self.root / "args").read_text().splitlines(),
+                             ["shell", "summon", paths.PLUGIN_ID, json.dumps({"action": args[0]}, separators=(",", ":"))])
         self.script("omarchy-shell", "echo unknown")
         result = self.cli(CLI, "open", code=1)
         self.assertIn(b"enable", result.stderr.lower())

@@ -56,6 +56,141 @@ tools = ("sway", "swaymsg", "qs", "quickshell", "wtype", "grim", "wl-paste")
 
 @unittest.skipUnless((OMARCHY / "shell").exists() and all(map(shutil.which, tools)), "Omarchy and headless sway required")
 class Window(unittest.TestCase):
+    def test_settings_in_the_bar_and_when_hidden(self):
+        with display("host", "1140x760") as d:
+            config = d.work / "home/.config/omarchy/shell.json"
+            def shown():
+                return json.loads(config.read_text())["bar"]["layout"]["right"][0].get("showIcon", True)
+            d.pointer(1118, 14, "press button2", "release button2")
+            d.keys("Tab", "Tab", "Tab", "Return")
+            d.wait(lambda: not shown())
+            self.assertNotIn({"command": {"cmd": "stop"}}, d.calls())
+            d.keys("w", ctrl=True)
+            d.wait(lambda: '"Parley"' not in d.run("swaymsg", "-rt", "get_tree"))
+            d.pointer(1118, 14, "press button1", "release button1")
+            self.assertNotIn('"Parley"', d.run("swaymsg", "-rt", "get_tree"))
+            d.ipc("shell", "summon", PLUGIN, '{"action":"settings"}')
+            d.wait(lambda: '"Parley"' in d.run("swaymsg", "-rt", "get_tree"))
+            d.keys("Tab", "Tab", "Tab", "space")
+            d.wait(shown)
+            self.assertEqual(1, d.calls().count({"args": ["engine"]}))
+
+    def test_settings_theme_and_caption_preferences(self):
+        with display("empty", "420x260") as d:
+            self.assertEqual("#7aa2f7", d.state()["color"])
+            d.keys("comma", ctrl=True)
+            d.click("Use status colors")
+            d.until(lambda s: s["color"] == "#a9b1d6")
+            d.click("Show bar icon")
+            d.until(lambda s: not s["icon"])
+            d.click("Copy restore command")
+            self.assertEqual(d.clipboard(), f"omarchy bar set {PLUGIN} showIcon true --json")
+            d.click("Show bar icon")
+            d.until(lambda s: s["icon"])
+            d.click("Use status colors")
+            d.click("Larger text")
+            d.keys("Tab", "Return", "Down", "Return")
+            d.until(lambda s: not s["saving"] and s["settings"]["layout"] == "rows")
+            self.assertEqual(17, json.loads((d.work / "prefs").read_text())["textSize"])
+            d.keys("Return")  # reopen the nested layout picker
+            self.assertIn("Fit to window", d.probe("labels"))
+            d.keys("comma", ctrl=True)
+            self.assertNotIn("Fit to window", d.probe("labels"))
+            d.keys("comma", ctrl=True)
+            d.keys("space", ctrl=True)
+            d.until(lambda s: s["phase"] == "listening" and s["color"] == "#9ece6a")
+            self.assertEqual("#f7768e", d.event("recording", on=True)["color"])
+            d.keys("comma", ctrl=True)
+            d.keys("Right")
+            self.assertTrue(any(b["name"] == "Test mic" and not b["enabled"] for b in d.tools()))
+            d.keys("space", ctrl=True)
+            d.until(lambda s: not s["busy"])
+
+    def test_settings_clear_bar_and_removal(self):
+        with display("empty") as d:
+            # Tokyo Night with the host's dark ink for a light wallpaper.
+            self.assertNotEqual("#7aa2f7", d.probe("clearBar")["color"])
+            d.probe("settings")
+            d.probe("removeBar")
+            self.assertIn("Add Parley to the bar in Omarchy to show its icon.", d.probe("labels"))
+            self.assertFalse(next(b["enabled"] for b in d.tools() if b["name"] == "Show bar icon"))
+
+    def test_settings_bar_keeps_recording_and_call_state(self):
+        with display("empty") as d:
+            d.probe("again")
+            d.until(lambda s: s["phase"] == "listening")
+            dot = d.event("recording", on=True)["glyph"]
+            states = [d.event("state", state=phase) for phase in ("paused", "reconnecting")]
+            states.append(d.event("error", code="network", fatal=True))
+            self.assertEqual(3, len({s["glyph"] for s in states}))
+            for s in states:
+                self.assertIn("Saving audio", s["barTip"])
+                self.assertIn(dot, s["glyph"])
+                self.assertNotEqual(dot, s["glyph"])
+
+    def test_audio_checks_without_setup(self):
+        with display("first", "420x260", theme="catppuccin-latte", language="es") as d:
+            d.click("Ajustes")
+            d.click("Probar audio")
+            self.assertFalse(any("test-audio" in row.get("args", []) for row in d.calls()))
+            d.click("Probar micrófono")
+            d.until(lambda s: s["testing"] and s["level"] > 0)
+            d.until(lambda s: not s["testing"])
+            self.assertIn("Se detectó sonido.", d.probe("labels"))
+            d.click("Reproducir mi voz una vez")
+            d.click("Probar micrófono")
+            d.until(lambda s: not s["testing"])
+            self.assertIn("¿Oíste tu voz?", " ".join(d.probe("labels")))
+            d.click("Probar micrófono")
+            d.until(lambda s: not s["testing"])
+            self.assertEqual([row["args"][1:] for row in d.calls() if "test-audio" in row.get("args", [])],
+                             [["mic"], ["mic", "--playback"], ["mic"]])
+            d.click("Reproducir tono")
+            d.until(lambda s: not s["testing"])
+            self.assertIn("¿Oíste el tono?", " ".join(d.probe("labels")))
+            (d.work / "silent").touch()
+            d.click("Probar sonido")
+            d.until(lambda s: not s["testing"])
+            self.assertIn("Sin sonido", " ".join(d.probe("labels")))
+            self.assertFalse(d.state()["settings"]["mic"] or (d.work / "prefs").exists())
+            self.assertEqual({row["args"][0] for row in d.calls()}, {"settings", "engines", "test-audio"})
+
+    def test_audio_check_cancellation(self):
+        with display("empty") as d:
+            (d.work / "hold").touch()
+            for key, ctrl in [("space", True), ("Escape", False), ("w", True)]:
+                d.probe("settings")
+                d.click("Test audio")
+                d.click("Test mic")
+                d.until(lambda s: s["testing"] and s["level"] > 0)
+                d.probe("again")
+                self.assertIn("Stop the test before starting captions.", d.probe("labels"))
+                self.assertIn("Microphone on", d.state()["barTip"])
+                self.assertFalse(any(b["enabled"] for b in d.tools() if b["name"] == "Play tone"))
+                d.keys(key, ctrl=ctrl)
+                d.until(lambda s: not s["testing"])
+            self.assertFalse(d.state()["loaded"])
+            self.assertNotIn({"args": ["engine"]}, d.calls())
+
+    def test_audio_check_errors_and_leaving_the_tab(self):
+        with display("empty") as d:
+            d.probe("settings")
+            d.click("Test audio")
+            for code, hint in (("playback-failed", "Check your output"), ("unexpected", "Device unavailable")):
+                (d.work / "fail").write_text(code)
+                d.click("Play my voice back once")
+                d.click("Test mic")
+                d.until(lambda s: not s["testing"])
+                self.assertIn(hint, " ".join(d.probe("labels")))
+            (d.work / "hold").touch()
+            d.click("Test mic")
+            d.until(lambda s: s["testing"])
+            d.keys("Tab")  # disabled controls are skipped
+            d.keys("Left")
+            d.until(lambda s: not s["testing"])
+            self.assertNotIn("Test mic", [b["name"] for b in d.tools()])
+            self.assertEqual(["test-audio", "mic"], d.calls()[-1]["args"])
+
     def test_help_and_escape(self):
         with display("first", "420x260", theme="catppuccin-latte", language="es") as d:
             d.keys("m", ctrl=True)
@@ -258,6 +393,7 @@ class Window(unittest.TestCase):
     def test_audio_choice_and_indicator(self):
         with display("empty") as d:
             self.assertFalse(d.state()["settings"]["saveAudio"])
+            d.click("Settings")
             d.click("Setup")
             self.assertIn("consent", " ".join(d.probe("labels")))
             d.click("Include my microphone as a separate track")

@@ -1,11 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
 
-Flickable {
+Form {
   id: setup
   required property var desk
   readonly property var service: desk.service
@@ -21,10 +20,6 @@ Flickable {
   readonly property bool keyVisible: !!engine && !!engine.provider && (requireKey || replaceKey)
 
   contentHeight: column.implicitHeight + Style.space(shortForm ? 12 : 32)
-  clip: true
-  boundsBehavior: Flickable.StopAtBounds
-  Ui.WheelScroll { flickable: setup }
-  Controls.ScrollBar.vertical: ScrollHandle {}
   function reset() {
     secret.clear()
     replaceKey = false
@@ -55,21 +50,6 @@ Flickable {
     } else finish()
   }
 
-  // Keep the focused field reachable even in a short tiled window.
-  Connections {
-    target: setup.Window.window
-    function onActiveFocusItemChanged() {
-      const item = setup.Window.window && setup.Window.window.activeFocusItem
-      if (!setup.visible || !item || !setup.contentItem.children.length) return
-      let ancestor = item
-      while (ancestor && ancestor !== column) ancestor = ancestor.parent
-      if (!ancestor) return
-      const y = item.mapToItem(setup.contentItem, 0, 0).y
-      if (y < setup.contentY) setup.contentY = y
-      else if (y + item.height > setup.contentY + setup.height) setup.contentY = y + item.height - setup.height
-    }
-  }
-
   ColumnLayout {
     id: column
     width: Math.min(setup.width - Style.space(32), Style.space(500))
@@ -88,6 +68,12 @@ Flickable {
         font.bold: true
         font.pixelSize: setup.shortForm ? Style.font.heading : Style.font.display
         Layout.fillWidth: true
+      }
+      Tool {
+        iconText: "󰒓"
+        label: setup.desk.cramped || (setup.desk.tiny && setup.service.settings.setupDone) ? "" : setup.tr.t("settings")
+        hint: label ? "" : setup.tr.t("settings")
+        onClicked: setup.desk.showSettings()
       }
       Tool {
         iconText: "󰋗"

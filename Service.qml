@@ -7,6 +7,9 @@ import "ui/Data.js" as Data
 
 Item {
   id: service
+  property var shell: null
+  readonly property BarSettings barSettings: BarSettings { shell: service.shell }
+  readonly property AudioCheck audioCheck: AudioCheck { service: service }
 
   readonly property string executable: decodeURIComponent(String(Qt.resolvedUrl("bin/parley")).replace(/^file:\/\//, ""))
   readonly property alias strings: strings
@@ -213,7 +216,8 @@ Item {
   }
 
   function begin() {
-    if (active || starting) return
+    if (busy) return
+    if (audioCheck.running) return report("audio.stopFirst")
     starting = true
     if (!loaded || loading) return
     // The CLI or another window may have changed settings since we closed.

@@ -1,6 +1,5 @@
 """One Parley process, with independent capture and connection lifetimes per track."""
 import asyncio
-import fcntl
 import itertools
 import json
 import os
@@ -723,15 +722,10 @@ async def _serve(session):
 async def run(config, device=None, terminal=False):
     output = Output(terminal)
     try:
-        paths.private_dir(paths.runtime_dir())
-        lock = os.open(paths.lock_file(), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(lock, "r+") as file:
-            try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with paths.audio_lock() as acquired:
+            if not acquired:
                 output(event("error", code="already-running", detail="", fatal=True))
                 return 1
-            os.fchmod(lock, 0o600)
             session = Session(config, device, output)
             try:
                 return await _serve(session)

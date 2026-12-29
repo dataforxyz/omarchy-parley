@@ -15,7 +15,7 @@ GridLayout {
   rowSpacing: Style.space(5)
   Layout.fillWidth: true
   Layout.minimumWidth: 0
-  Layout.preferredWidth: Style.space(languages ? (second ? 252 : 132) : 288)
+  Layout.preferredWidth: Style.space(!languages ? 288 : second && (!desk.cramped || desk.setup) ? 252 : 132)
   Label {
     visible: pair.captions
     text: pair.desk.tr.t(pair.languages ? "spoken" : "engine")

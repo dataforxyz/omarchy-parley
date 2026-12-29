@@ -66,6 +66,10 @@ The control socket accepts the same commands plus `{"cmd":"status"}`. Each conne
 
 ## Settings
 
+The bar widget's `showIcon` and `statusColors` are booleans that default to true. They live on Parley's bar entry in Omarchy's `shell.json`. The widget supplies the current options. Only an explicit toggle writes the merged entry through the scoped shell API. Hiding collapses the widget without disabling its service or moving the entry.
+
+The remaining preferences live in Parley's settings file.
+
 | key | default | values |
 |---|---|---|
 | `engine` | `openai-live` | an engine id |
@@ -93,7 +97,8 @@ Every read command in `bin/parley` takes `--json`. Exit codes are 0 for success,
 | `listen [--engine --mode --source --target --mic / --no-mic --device]` | caption in the terminal with optional overrides |
 | `stop`, `status` | through the control socket |
 | `mic [on / off]` | set or toggle the microphone for this call |
-| `open`, `start` | summon the plugin with `omarchy-shell shell summon` and check for `ok` |
+| `open`, `start`, `settings open` | summon the plugin with action `open`, `start` or `settings` and check for `ok` |
+| `test-audio {output,mic,speakers} [--playback]` | check the output monitor for 4 seconds, test the mic for 3 seconds or play a quiet tone. Only the mic accepts `--playback` |
 | `settings [get [KEY] / set KEY=VALUE…]` | read or update preferences |
 | `engines` | every engine's info, languages, key status, cost |
 | `key status/set/clear PROVIDER` | keyring under `service=parley account=<provider>`. `set` reads stdin only |
@@ -107,6 +112,8 @@ Every read command in `bin/parley` takes `--json`. Exit codes are 0 for success,
 | `mcp` | stdio MCP server |
 
 `cli.py` dispatches commands. `agent.py`, `localsetup.py` and `speakers.py` register theirs with `add_commands(subparsers)`.
+
+Audio tests share the engine lock. They use no caption engine, key or session files. Only an explicit replay buffers the mic sample in memory and it closes capture before playback through `paplay`. With `--json`, one line per event reports `type=progress` with a normalized RMS `level` or `playing=true`, then `type=done` with `result` of `detected`, `quiet` or `played`. Failures emit `type=error` with `code` and `result` of `busy`, `unavailable` or `playback-failed`. A successful playback only confirms the stream finished.
 
 ## Shapes shared between modules
 
@@ -149,7 +156,11 @@ Off by default. With `saveAudio` on, the core also writes what it records, one f
 
 ## Shell plugin
 
-`Service.qml` (kind `service`) owns the engine Process and all live state. `Window.qml` (kind `panel`) is a `FloatingWindow`. `BarWidget.qml` (kind `bar-widget`). `keepLoaded: true`. `open(payloadJson)` accepts `{"action":"open"|"start"}`; opening an open window focuses it, and never starts a second capture. **The microphone control shows what the engine reports, not what was asked for:** it is off only once the engine has confirmed that. Settings are read again before a start, and the settings in `session.started` win over the ones on screen. Text goes to child processes as separate arguments or stdin, never through a shell string. Keys go only through stdin.
+`Service.qml` owns the engine process and live state. `Window.qml` is a `FloatingWindow` and `BarWidget.qml` supplies the bar icon. The service stays loaded and idle until requested.
+
+`open(payloadJson)` accepts the actions `open`, `settings` and `start`. Opening Settings starts no audio. Reopening a window focuses it and cannot start a second capture. During captions the microphone control follows the engine's confirmed state. During a microphone test the bar shows the mic until capture ends, including when replay follows.
+
+Parley reads settings again before starting. The settings in `session.started` take precedence over the ones on screen. Child processes receive text through separate arguments or standard input. Keys go only through standard input.
 
 ## Testing
 

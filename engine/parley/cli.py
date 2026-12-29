@@ -8,7 +8,7 @@ import sys
 import termios
 from dataclasses import asdict
 
-from . import agent, core, engines, keys, localsetup, paths, sessions, settings, speakers
+from . import agent, audio_test, core, engines, keys, localsetup, paths, sessions, settings, speakers
 
 
 class Parser(argparse.ArgumentParser):
@@ -223,7 +223,12 @@ def main():
     listen.add_argument("--device", help="PulseAudio source instead of the default output monitor")
     listen.add_argument("--mic", action=argparse.BooleanOptionalAction, help="include your microphone")
     add("engine", _run, "run the window’s JSON event stream with saved settings")
+    audio_test_parser = add("test-audio", audio_test.run, "check computer audio, microphone, or speakers")
+    audio_test_parser.add_argument("kind", choices=("output", "mic", "speakers"))
+    audio_test_parser.add_argument("--playback", action="store_true",
+                                   help="play the captured microphone sample at low volume")
     cfg = add("settings", _settings, "read or change saved settings").add_subparsers(dest="action")
+    add("open", _summon, "open Parley settings and audio tests", cfg)
     add("get", _settings, "show settings", cfg).add_argument("name", nargs="?")
     add("set", _settings, "save settings", cfg).add_argument("changes", nargs="+", metavar="NAME=VALUE")
     key = add("key", _key, "manage provider keys in the system keyring").add_subparsers(dest="action", required=True)

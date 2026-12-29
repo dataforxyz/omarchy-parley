@@ -15,7 +15,7 @@
   },
   "barWidget": {
     "displayName": "Parley",
-    "description": "Open Parley or right-click to start and stop captions",
+    "description": "Click to open Parley, middle-click for settings or right-click to start and stop captions",
     "category": "Tools",
     "allowMultiple": false,
     "defaultSection": "right"

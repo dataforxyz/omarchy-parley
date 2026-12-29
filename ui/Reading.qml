@@ -15,7 +15,7 @@ Item {
   readonly property bool translated: translating && settings.showTarget
   readonly property bool both: original && translated
   readonly property bool columns: settings.layout === "columns" ||
-      (settings.layout === "auto" && width >= Style.space(760))
+      (settings.layout === "auto" && (width >= Style.space(760) || desk.height < Style.space(220)))
   readonly property int span: Math.max(0, (columns ? width : height) - handle)
   readonly property int handle: Style.space(12)
   readonly property int minimum: Math.min(span / 2, Style.space(columns ? 140 : 62))

@@ -44,32 +44,34 @@ _SILENCE = 32
 
 
 @asynccontextmanager
-async def _process(*command):
+async def _process(*command, playback=False):
+    pipe, null = asyncio.subprocess.PIPE, asyncio.subprocess.DEVNULL
     proc = await asyncio.create_subprocess_exec(
-        *command, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL)
+        *command, stdin=pipe if playback else null, stdout=null if playback else pipe, stderr=null)
     try:
         yield proc
     finally:
         if proc.returncode is None:
             proc.kill()
-        await proc.communicate()
+        if playback:
+            await proc.wait()
+        else:
+            await proc.communicate()
 
 
-async def _device(track):
-    output = track == "them"
-    command = "get-default-sink" if output else "get-default-source"
+async def default_device(track):
+    command = "get-default-source" if track == "me" else "get-default-sink"
     async with _process("pactl", command) as proc:
         async with asyncio.timeout(2):
             data, _ = await proc.communicate()
     name = os.fsdecode(data).strip()
     if not name or name.startswith("@DEFAULT_") or proc.returncode:
         raise OSError("no device")
-    return name + ".monitor" if output else name
+    return name + ".monitor" if track == "them" else name
 
 
 def _child(*args):
-    return _process(sys.executable, "-IBS", __file__, str(os.getpid()), *args)
+    return _process(sys.executable, "-IBS", __file__, str(os.getpid()), *args, playback=args[0] == "paplay")
 
 
 async def _watch(changed):
@@ -87,13 +89,17 @@ async def _watch(changed):
         await asyncio.sleep(.5)
 
 
-async def _record(device, rate, ready, receive):
-    async with _child(
-        "parec", f"--device={device}", "--raw", "--format=s16le", f"--rate={rate}",
+def stream(name, rate=RATE, *, playback=False):
+    return _child(
+        "paplay" if playback else "parec", f"--device={name}", "--raw", "--format=s16le", f"--rate={rate}",
         "--channels=1", "--latency-msec=50", "--client-name=Parley",
         # A vanished monitor must never fall back to the microphone.
         "--property=node.dont-fallback=true", "--property=node.dont-reconnect=true",
-    ) as proc:
+    )
+
+
+async def _record(device, rate, ready, receive):
+    async with stream(device, rate) as proc:
         # Spawning the process alone does not mean it has opened its source.
         async with asyncio.timeout(3):
             first = await proc.stdout.readexactly(2)
@@ -144,7 +150,7 @@ async def capture(track, rate, fixed, receive, switched=None):
                     group.create_task(_watch(changed))
                 while True:
                     changed.clear()
-                    name = fixed or await _device(track)
+                    name = fixed or await default_device(track)
                     if name != device:
                         ready = asyncio.Event()
                         new = group.create_task(_record(name, rate, ready, deliver))

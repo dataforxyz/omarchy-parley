@@ -1,5 +1,7 @@
 .pragma library
 
+const icons = {idle: "󰨖", listening: "󰋋", recording: "󰑊", paused: "󰏤", error: "󰀪", reconnecting: "󰑓"}
+
 const defaults = {
   engine: "openai-live", mode: "translate", source: "auto", target: "en",
   mic: false, insights: false, textSize: 16, split: 0.5, showSource: true,

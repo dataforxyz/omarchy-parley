@@ -1,4 +1,5 @@
 """Every path Parley uses. Nothing else builds paths."""
+import fcntl
 import os
 import re
 import uuid
@@ -83,6 +84,23 @@ def runtime_dir() -> Path:
 
 def lock_file() -> Path:
     return runtime_dir() / "engine.lock"
+
+
+@contextmanager
+def audio_lock():
+    """Only one call or device test may use the audio streams at a time."""
+    private_dir(runtime_dir())
+    fd = os.open(lock_file(), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            os.fchmod(fd, 0o600)
+            yield True
+    finally:
+        os.close(fd)
 
 
 def control_socket() -> Path:

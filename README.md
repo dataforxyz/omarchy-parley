@@ -17,6 +17,22 @@ omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 
 **Help · F1** includes a quick guide and keyboard shortcuts. If nothing appears, check that your call is playing through the default sound output. After a silence, Parley waits for speech. If it skips words, try turning off the microphone or switching to **Transcribe**. Confirm important names, dates and amounts with the speaker.
 
+## Settings and audio tests
+
+Click the gear, press **Ctrl+,** in Parley or middle-click the bar icon. Settings lets you change the text size and pane layout. **Setup** opens the engine, language and recording choices.
+
+The bar uses your theme’s accent when ready, green headphones while listening and a red dot while saving audio. Pause and connection warnings stay visible beside the dot. Turn off **Use status colors** to match the other bar icons.
+
+Hiding the icon keeps Parley enabled and preserves its place. Turn it back on in Settings or run `omarchy bar set dataforxyz.parley showIcon true --json`.
+
+Choose **Test audio** before a call, even without an API key or a model. The tests use the default sound devices. Nothing is uploaded or saved.
+
+- **Test playback** checks for computer audio for four seconds. Play a video while the meter is visible.
+- **Test mic** listens for three seconds. Check **Play my voice back once** to hear the sample after capture stops. This leaves your microphone preference for calls unchanged.
+- **Play tone** sends a short, quiet beep to your speakers or headphones. If you hear nothing, check the output and volume in Sound settings.
+
+To stop a test, choose **Cancel**, press **Ctrl+Space** or leave the tab. Tests and captions cannot run together.
+
 ## Pick an engine
 
 | Engine | How it works | Captions | With translation |
@@ -51,9 +67,9 @@ An agent may send the transcript to its own provider even if captions are local.
 
 ## Requirements and shortcuts
 
-Use Omarchy with Quickshell, Python 3.12 or newer, and `parec` and `pactl` from libpulse. Cloud engines also need `secret-tool` from libsecret and an unlocked keyring. Optional downloads for local captions (about 1 GB) and speaker labels (about 50 MB) support Linux CPython 3.12–3.14 on x86-64 and aarch64. Parley asks before downloading and checks [pinned sizes and SHA-256 digests](engine/parley/local_artifacts.py).
+Use Omarchy with Quickshell, Python 3.12 or newer, and `parec` and `pactl` from libpulse. The tone and voice replay use `paplay` from the same package. Cloud engines also need `secret-tool` from libsecret and an unlocked keyring. Optional downloads for local captions (about 1 GB) and speaker labels (about 50 MB) support Linux CPython 3.12–3.14 on x86-64 and aarch64. Parley asks before downloading and checks [pinned sizes and SHA-256 digests](engine/parley/local_artifacts.py).
 
-From `~/.config/omarchy/plugins/dataforxyz.parley`, run `bin/parley --help` for commands. Try `bin/parley listen` for terminal captions, `bin/parley status` for the active session or `bin/parley tail` for the last minute.
+From `~/.config/omarchy/plugins/dataforxyz.parley`, run `bin/parley --help` for commands. Try `bin/parley settings open` to open Settings with the icon hidden, `bin/parley listen` for terminal captions, `bin/parley status` for the active session or `bin/parley tail` for the last minute.
 
 For optional desktop shortcuts, add these lines to `~/.config/hypr/bindings.lua`. Replace `open` with `start` to begin listening immediately. The `mic` command affects only the current call.
 

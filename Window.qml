@@ -9,24 +9,24 @@ Item {
   property var shell: null
   property var service: null
   property bool opened: false
-  property bool startRequested: false
+  property string request: ""
 
   function open(payloadJson) {
     let payload
     try { payload = JSON.parse(payloadJson || "{}") } catch (err) { payload = {} }
     opened = true
     window.visible = true
-    if (payload && payload.action === "start") startRequested = true
+    request = payload && typeof payload.action === "string" ? payload.action : ""
     if (service) activate()
   }
 
   function activate() {
     // Keep an idle bar completely passive, including at shell startup.
     if (!service.loaded) service.load()
-    if (startRequested) {
-      startRequested = false
+    if (request === "start") {
+      request = ""
       service.begin()
-    }
+    } else if (body.item) showRequestedPage()
     if (window.minimized) window.minimized = false
     // A plain requestActivate() cannot switch workspaces on some compositors.
     const surface = ToplevelManager.toplevels.values.find(item =>
@@ -35,13 +35,19 @@ Item {
     else Qt.callLater(() => { if (body.Window.window) body.Window.window.requestActivate() })
   }
 
+  function showRequestedPage() {
+    if (request === "settings") body.item.showSettings()
+    request = ""
+  }
+
   onServiceChanged: if (opened && service) activate()
 
   function close() {
-    startRequested = false
+    request = ""
     opened = false
     if (service) {
       service.stop()
+      service.audioCheck.cancel()
       service.cancelQuery()
       service.speakers.cancel()
       service.speakerModels.cancel()
@@ -74,7 +80,10 @@ Item {
     Loader {
       id: body
       anchors.fill: parent
-      onLoaded: forceActiveFocus()
+      onLoaded: {
+        forceActiveFocus()
+        panel.showRequestedPage()
+      }
       active: panel.opened && !!panel.service && panel.service.loaded
       sourceComponent: Workspace {
         service: panel.service

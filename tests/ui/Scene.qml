@@ -9,15 +9,29 @@ ShellRoot {
   id: scene
   readonly property string name: Quickshell.env("PARLEY_SCENE")
 
-  Parley.Service { id: backend }
+  Parley.Service {
+    id: backend
+    shell: QtObject {
+      readonly property string pluginId: "dataforxyz.parley"
+      property var entry: ({custom: 42})
+      function updateEntryInline(id, values) {
+        if (id !== pluginId || values.custom !== 42) return false
+        entry = values
+        return true
+      }
+    }
+  }
   Parley.BarWidget {
     id: indicator
+    settings: backend.shell.entry
     bar: QtObject {
       readonly property bool vertical: false
       readonly property int barSize: 26
       readonly property bool foregroundAnimationEnabled: false
       readonly property string fontFamily: Commons.Style.font.family
-      readonly property color barForeground: Commons.Color.foreground
+      property bool transparent: false
+      readonly property color barForeground: transparent ? Commons.Color.background : Commons.Color.foreground
+      readonly property color background: Commons.Color.background
       readonly property color urgent: Commons.Color.urgent
       readonly property QtObject shell: QtObject {
         function serviceFor(id) { return backend }
@@ -83,6 +97,9 @@ ShellRoot {
           if (command === "clearCopy") Quickshell.clipboardText = "Cleared"
           if (command === "again") panel.open('{"action":"start"}')
           if (command === "open") panel.open("{}")
+          if (command === "settings") panel.open('{"action":"settings"}')
+          if (command === "clearBar") indicator.bar.transparent = true
+          if (command === "removeBar") indicator.bar = null
           if (command === "update") probe.update()
           client.write((command === "tools" ? probe.tools() : probe.read()) + "\n")
           client.flush()
@@ -101,6 +118,8 @@ ShellRoot {
         history: backend.sessions.length, panes: state, safe: Data.neutral("<img a='a'>"),
         installed: backend.engine && backend.engine.available === null, progress: backend.localModels.downloaded,
         pending: backend.live.source.pending.size, barTip: indicator.children[0].tooltipText,
+        icon: indicator.setting("showIcon", true), color: String(indicator.children[0].foreground), glyph: indicator.children[0].text,
+        testing: backend.audioCheck.running, level: backend.audioCheck.level,
         recording: backend.savingAudio, identifying: backend.speakers.running, fraction: backend.speakers.fraction,
         downloading: backend.speakerModels.running, identified: backend.archive.identified,
         available: backend.speakerModels.ready, audio: backend.archive.audio,
