@@ -202,8 +202,7 @@ FocusScope {
     }
     Tool {
       visible: !alert.storage && !workspace.service.busy && (alert.retry ||
-               (workspace.captioning && !workspace.setup && ["bad-key", "no-key", "no-credit",
-                  "unsupported-language", "not-set-up"].includes(alert.problem)))
+               (workspace.captioning && !workspace.setup && workspace.service.setupProblem))
       label: workspace.tr.t(alert.retry ? "retry" : "setup")
       onClicked: workspace.showErrorAction()
     }
@@ -347,7 +346,6 @@ FocusScope {
         horizontalAlignment: Text.AlignHCenter
       }
       Tool {
-        id: speakerAction
         visible: workspace.service.archive.audio && !!workspace.archiveInfo && !workspace.archiveInfo.live
         enabled: !workspace.service.speakers.running || workspace.service.speakers.here
         label: workspace.service.speakers.here ? workspace.tr.t("progress").arg(
@@ -368,24 +366,15 @@ FocusScope {
       }
     }
 
-    Reading {
-      id: live
+    component ReadingPage: Reading {
       desk: workspace
-      visible: !workspace.setup && workspace.captioning
-      archive: false
+      visible: !workspace.setup && (archive ? workspace.reading : workspace.captioning)
       Layout.fillWidth: true
       Layout.fillHeight: true
       Layout.minimumHeight: 0
     }
-    Reading {
-      id: past
-      desk: workspace
-      visible: !workspace.setup && workspace.reading
-      archive: true
-      Layout.fillWidth: true
-      Layout.fillHeight: true
-      Layout.minimumHeight: 0
-    }
+    ReadingPage { id: live; archive: false }
+    ReadingPage { id: past; archive: true }
 
     Insights {
       service: workspace.service

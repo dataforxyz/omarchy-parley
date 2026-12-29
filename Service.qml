@@ -49,16 +49,15 @@ Item {
   readonly property bool busy: starting || active
   readonly property bool needsKey: !!engine && !!engine.provider && engine.key !== "set"
   readonly property bool needsSetup: !settings.setupDone || !engine || needsKey || engine.available === "not-set-up"
+  readonly property bool setupProblem: ["bad-key", "no-key", "no-credit", "not-set-up", "unsupported-language"].includes(problem)
   signal setupRequested()
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   Component { id: command; Command {} }
 
   function run(args, callback, input = "", json = true, limit = 1048576) {
-    const argv = args.slice()
-    if (json) argv.push("--json")
     command.createObject(service, {
-      argv: [executable].concat(argv),
+      argv: [executable].concat(args, json ? ["--json"] : []),
       done: callback, input, sendInput: !!input || args.includes("--name"), json, limit,
       searching: args[0] === "sessions" && args[1] === "search"
     })
@@ -75,13 +74,11 @@ Item {
         loading = false
         loaded = true
         if (!ready || !engines.length) problem = "load"
-        if (starting) {
-          if (!ready || needsSetup) {
-            starting = false
-            setupRequested()
-          } else if (Object.keys(dirty).length) flush()
-          else launch()
+        if (starting && (!ready || needsSetup)) {
+          starting = false
+          setupRequested()
         } else if (ready && Object.keys(dirty).length) flush()
+        else if (starting) launch()
       })
     })
   }
@@ -102,25 +99,23 @@ Item {
 
   Timer { id: dismiss; interval: 4200; onTriggered: service.notice = "" }
 
-  function copy(text) {
+  function copy(text, message = "copied") {
     if (!text) return
     Quickshell.clipboardText = text
-    report("copied")
+    report(message)
   }
 
   function connectAgent() {
     run(settings.insights ? ["prompt", "--proactive"] : ["prompt"], (ok, text) => {
-      if (ok && text) {
-        Quickshell.clipboardText = text
-        report("promptCopied")
-      } else problem = "prompt"
+      if (ok && text) copy(text, "promptCopied")
+      else problem = "prompt"
     }, "", false)
   }
 
   function choose(id) {
     const next = engines.find(item => item.id === id)
     if (!next) return
-    if (!busy && id !== settings.engine && ["bad-key", "no-key", "no-credit", "not-set-up", "unsupported-language"].includes(problem)) problem = ""
+    if (!busy && id !== settings.engine && setupProblem) problem = ""
     // Only touch the languages and mode this engine cannot use.
     const values = {engine: id}
     const allowed = {mode: next.modes, source: next.sources, target: next.targets}
