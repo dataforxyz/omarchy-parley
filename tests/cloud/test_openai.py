@@ -21,6 +21,14 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out.transcript("source"), SOURCE)
         self.assertEqual(out.transcript("target"), TARGET)
 
+    async def closing(self, peer):
+        """Silence comes first, so that the original keeps its last word."""
+        silent = 0
+        while (event := await peer.receive())["type"] != "session.close":
+            self.assertFalse(any(base64.b64decode(event["audio"])))
+            silent += 1
+        self.assertEqual(silent, 20)
+
     async def test_translate(self):
         async def handler(peer):
             self.assertEqual(peer.path, "/v1/realtime/translations?model=gpt-realtime-translate")
@@ -39,7 +47,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             peer.send({"type": "session.input_transcript.delta", "delta": "Hola"})
             peer.send({"type": "session.output_audio.delta", "delta": "ignored"})
             peer.send({"type": "session.output_transcript.delta", "delta": "Hello"})
-            self.assertEqual(await peer.receive(), {"type": "session.close"})
+            await self.closing(peer)
             await asyncio.sleep(0.03)
             peer.send({"type": "session.output_transcript.delta", "delta": "!"})
             peer.send({"type": "session.closed"})
@@ -300,10 +308,10 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         async def handler(peer):
             peer.upgrade()
             await peer.receive()
-            peer.send({"type": "session.updated", "session": {"expires_at": int(time.time()) + 2}})
+            peer.send({"type": "session.updated", "session": {"expires_at": int(time.time()) + 4}})
             await peer.receive()
-            async with asyncio.timeout(3):
-                self.assertEqual(await peer.receive(), {"type": "session.close"})
+            async with asyncio.timeout(5):
+                await self.closing(peer)
             peer.send({"type": "session.output_transcript.delta", "delta": "end"})
             peer.send({"type": "session.closed"})
             await peer.receive()

@@ -52,7 +52,8 @@ class Call(PrivateAudio, unittest.TestCase):
         first = next(e["t"] for e in seen if e["type"] in ("partial", "segment")) - started
         end = seen[-1]
         self.assertEqual((end["type"], end["reason"], end["saved"]), ("session.ended", "stopped", True))
-        self.assertGreater(end["seconds"], 26)
+        self.assertGreater(end["duration"], 27)
+        self.assertTrue(end["complete"])
         self.assertGreater(end["cost"], 0)
         # Speech runs to the end of the recording, so the last caption must too.
         self.assertGreater(max(e["end"] for e in seen if e["type"] == "segment") - started, 27)

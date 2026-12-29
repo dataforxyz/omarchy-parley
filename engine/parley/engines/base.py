@@ -14,7 +14,7 @@ class EngineInfo:
     sources: tuple[str, ...]               # BCP-47 codes, with "auto" first where detection works
     targets: tuple[str, ...]
     provider: str | None = None            # keyring account, e.g. "openai"; None needs no key
-    rate: int = 24000                      # mono PCM16 sample rate the engine wants
+    rate: int = 24000                      # mono PCM16 sample rate the engine wants, 24000 or 16000
     notes: tuple[str, ...] = ()
     source_modes: tuple[str, ...] = ("transcribe", "translate")  # modes where `source` is used
     reports_sent: bool = False             # calls out.sent() instead of paying for all audio read

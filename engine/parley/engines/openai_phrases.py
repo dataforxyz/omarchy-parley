@@ -38,15 +38,15 @@ async def translate(headers, source, target, timeout):
     return text
 
 
-async def process(config, headers, phrase, rate, out):
+async def process(config, headers, phrase, rate, out, hint):
     source = lang = None
     # Share the budget across transcription, translation and their retries.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 6.5
     try:
         fields = {"model": "gpt-transcribe"}
-        if config.source != "auto":
-            fields["languages[]"] = config.source
+        if hint:
+            fields["languages[]"] = hint
         result = await http.post(http.endpoint("openai", "/v1/audio/transcriptions"),
                                  headers, fields, wav=wav_file(phrase.pcm, rate),
                                  timeout=deadline - loop.time(),
@@ -92,6 +92,7 @@ class OpenAIPhrases:
         ended = False
         failures = 0
         error = None
+        heard = None
         try:
             async with asyncio.timeout(None) as deadline:
                 while pending or not ended:
@@ -110,12 +111,17 @@ class OpenAIPhrases:
                             ended = True
                             deadline.reschedule(asyncio.get_running_loop().time() + 7)
                         else:
-                            task = asyncio.create_task(process(config, headers, phrase, self.info.rate, out))
+                            hint = config.source if config.source != "auto" else None
+                            # A few syllables are too little to tell a language by.
+                            if not hint and phrase.end - phrase.start < 1.5:
+                                hint = heard
+                            task = asyncio.create_task(process(config, headers, phrase, self.info.rate, out, hint))
                             pending.append((phrase, task))
                         reading = None
                     while pending and pending[0][1].done():
                         phrase, task = pending.popleft()
                         source, target, lang, error = task.result()
+                        heard = lang or heard
                         if source:
                             out.phrase(phrase.start, phrase.end, source, target, lang)
                         failures = failures + 1 if error else 0

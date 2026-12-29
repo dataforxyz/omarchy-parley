@@ -33,7 +33,8 @@ class Fake:
             out.ready()
             async for block in stream:
                 assert len(block) == self.info.rate // 5
-                call.blocks.append(struct.unpack_from("<h", block)[0])
+                # The middle, because resampling smooths the edges between blocks.
+                call.blocks.append(struct.unpack_from("<h", block, len(block) // 2)[0])
                 if call.fail:
                     raise EngineError("network")
             call.drained = True

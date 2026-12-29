@@ -2,6 +2,8 @@
 
 Live captions and translation for anything your computer plays, in a native [Omarchy](https://omarchy.org) window. Bring your own AI agent to the conversation.
 
+![Parley captioning a call in Spanish and English](preview.png)
+
 - **Read along live** with calls, meetings and videos, in the original language, your own, or both. Scroll back at any time, and drag the divider to give either language more room.
 - **Choose where it runs:** with your own OpenAI or Google key, or privately on your own processor.
 - **Point an agent at it.** Claude Code, Codex, T3 Code or any other agent with a terminal can follow the conversation and help you reply.
@@ -18,7 +20,7 @@ Omarchy asks where to put the bar button. Click it to open Parley, or right-clic
 
 Omarchy already includes everything the cloud engines need: Python 3.12 or newer, `parec` and `pactl` (libpulse), `secret-tool` (libsecret) with an unlocked keyring, and `wl-copy` (wl-clipboard). There are no Python packages to install.
 
-The local engine is an optional download of about 1 GB. Parley shows the size and asks before fetching it. See [local captions](docs/local.md).
+Two extras are optional downloads: the [local engine](docs/local.md) (about 1 GB) and [telling speakers apart](docs/speakers.md) (about 50 MB). Parley shows the size and asks before fetching either.
 
 ## Use
 
@@ -72,12 +74,18 @@ Choose **Connect an agent** in the window and paste the copied prompt into your 
 
 Turn on **Insights** if you also want the agent to post short tips in the window as people talk. This is off by default. See [help during a call](docs/agents.md) for the commands, the event file and the optional MCP server.
 
+## Save audio and tell speakers apart
+
+Turn on **Save audio** in Setup to keep a recording with the transcript, from the next session on. It is off by default and takes about 115 MB an hour for each track. Get everyone's consent first.
+
+Open that session in History afterwards and choose **Identify speakers**. Parley labels who said what, and you can give each speaker a name. This runs on your computer and needs a one-time download of about 50 MB. See [who spoke when](docs/speakers.md).
+
 ## Privacy
 
 - Audio goes only to the engine you pick. The window always says whether it leaves your computer. There is no telemetry.
 - Google may use what you send on its free tier to improve its products. Use a paid key for private conversations.
 - Keys are kept in your system keyring.
-- Transcripts are saved in `~/.local/share/parley/sessions`, readable only by you. You can delete them from the window. Audio is not saved.
+- Transcripts are saved in `~/.local/share/parley/sessions`, readable only by you. You can delete them from the window. Audio is saved only if you turn that on, in the same place.
 - An agent you connect may send what it reads to its own provider, even when captions run locally.
 - Tell the people you are talking to. Some places require their consent to transcribe or record.
 
@@ -96,6 +104,7 @@ cd ~/.config/omarchy/plugins/dataforxyz.parley
 bin/parley key clear openai
 bin/parley key clear google
 bin/parley setup local --remove
+bin/parley setup speakers --remove
 ```
 
 Then remove the plugin and any shortcut you added:
@@ -104,7 +113,7 @@ Then remove the plugin and any shortcut you added:
 omarchy plugin remove dataforxyz.parley
 ```
 
-Your transcripts stay in `~/.local/share/parley` and your settings in `~/.config/parley`. Delete those folders if you no longer want them.
+Your transcripts and recordings stay in `~/.local/share/parley` and your settings in `~/.config/parley`. Delete those folders if you no longer want them.
 
 ## Development
 

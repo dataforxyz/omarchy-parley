@@ -1,11 +1,13 @@
 """Capture a current PulseAudio source and gate the stream on long silence."""
 import asyncio
+import math
 import os
 import sys
 import time
 from array import array
 from collections import deque
 from contextlib import asynccontextmanager
+from operator import mul
 
 
 def _exec_recorder():
@@ -31,7 +33,8 @@ _MUTE = 300     # 30 seconds, in 100 ms chunks
 _PAUSE = 1200   # 2 minutes
 _PREROLL = 10
 _BACKLOG = 300  # 30 seconds, in 100 ms chunks
-RATE = 48000  # one hardware stream for 24 and 16 kHz consumers
+RATE = 24000    # one recorder serves engines that want this or 16 kHz
+_TAPS = 16
 _SILENCE = 32
 
 
@@ -164,26 +167,48 @@ class Feed:
         self.queue.put_nowait(item)
 
 
-def convert(block, rate):
-    """Downsample one 100 ms capture block, averaging adjacent input samples."""
-    if rate == RATE:
-        return block
-    samples = memoryview(block).cast("h")
-    it = iter(samples)
-    if rate == 16000:
-        output = ((a + b + c) // 3 for a, b, c in zip(it, it, it))
-    elif rate == 24000:
-        output = ((a + b) // 2 for a, b in zip(it, it))
-    else:
-        output = (samples[i * RATE // rate] for i in range(rate // 10))
-    return array("h", output).tobytes()
+def _taps(shift):
+    """A windowed-sinc low-pass at 7.4 kHz, centred `shift` samples off the middle."""
+    taps = []
+    for i in range(_TAPS):
+        x = i - (_TAPS - 1) / 2 - shift
+        sinc = math.sin(2 * math.pi * 7400 / RATE * x) / x if x else 2 * math.pi * 7400 / RATE
+        taps.append(sinc * (.54 + .46 * math.cos(2 * math.pi * x / (_TAPS + 1))))
+    return [tap / sum(taps) for tap in taps]
+
+
+class Resampler:
+    """Turns captured blocks into 16 kHz without folding higher sounds into speech."""
+
+    def __init__(self):
+        self.tail = bytes(2 * (_TAPS - 1))
+
+    def __call__(self, block):
+        data = self.tail + block
+        self.tail = data[-len(self.tail):]
+        if data.count(0) == len(data):
+            return bytes(len(block) * 2 // 3)
+        samples = memoryview(data).cast("h")
+        # Every three samples in become two out, the second one halfway between two.
+        output = [0] * (len(block) // 3)
+        for phase, taps in enumerate(_PHASES):
+            output[phase::2] = [round(sum(map(mul, taps, samples[i:i + _TAPS])))
+                                for i in range(phase, len(block) // 2, 3)]
+        try:
+            return array("h", output).tobytes()
+        except OverflowError:  # filtered peaks can pass the limit of the loudest input
+            return array("h", (max(-32768, min(32767, value)) for value in output)).tobytes()
+
+
+_PHASES = (_taps(-.25), _taps(.25))
 
 
 async def chunks(queue, count, warning=None, rate=RATE):
+    resample = Resampler() if rate == 16000 else None
     while (item := await queue.get()) is not None:
         timestamp, block = item
         if time.monotonic() - timestamp < _BACKLOG / 10:
             count()
-            yield convert(block, rate)
+            yield resample(block) if resample else block
         elif warning:
             warning("missed")

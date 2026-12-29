@@ -51,7 +51,7 @@ class Recordings(Scripted):
         await self.end()
         samples = self.samples()
         self.assertEqual(len(samples), 126 * 1600)
-        self.assertEqual(list(samples[::1600]), [100] + [0] * 120 + [500, 600, 700, 800, 900])
+        self.assertEqual(list(samples[800::1600]), [100] + [0] * 120 + [500, 600, 700, 800, 900])
         self.assertLess(self.path().stat().st_blocks * 512, self.path().stat().st_size // 2)
         records = [e for e in sessions.events(self.session.journal.id) if e["type"] == "audio"]
         self.assertEqual(len(records), 1)
@@ -83,9 +83,9 @@ class Recordings(Scripted):
         for name, gap, sample in (("me", 10, 100), ("them", 5, 500)):
             frames = self.samples(name)
             self.assertEqual(len(frames), gap * 16000 + 1600)
-            self.assertEqual(frames[0], 100)
+            self.assertEqual(frames[800], 100)
             self.assertFalse(any(frames[1600:-1600]))
-            self.assertEqual(frames[-1], sample)
+            self.assertEqual(frames[-800], sample)
             self.assertEqual(sum(e.get("track") == name and e["type"] == "audio"
                                  for e in self.log), 1)
 

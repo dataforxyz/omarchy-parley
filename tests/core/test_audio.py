@@ -1,10 +1,12 @@
 import asyncio
 import json
+import math
 import subprocess
 import unittest
+from array import array
 from unittest.mock import patch
 
-from parley.audio import Feed, capture, chunks
+from parley.audio import RATE, Feed, Resampler, capture, chunks
 from parley.vad import rms
 from private_audio import PrivateAudio, terminate
 
@@ -138,3 +140,22 @@ class Devices(PrivateAudio, unittest.IsolatedAsyncioTestCase):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+class Resampling(unittest.TestCase):
+    def level(self, hertz):
+        """Loudness of a tone after conversion to 16 kHz, compared with before."""
+        tone = [int(12000 * math.sin(2 * math.pi * hertz * i / RATE)) for i in range(RATE)]
+        resample, pcm = Resampler(), array("h", tone).tobytes()
+        output = array("h", b"".join(resample(pcm[i:i + 4800]) for i in range(0, len(pcm), 4800)))
+        self.assertEqual(len(output), 16000)
+        return math.sqrt(sum(v * v for v in output) / len(output)) / (12000 / math.sqrt(2))
+
+    def test_speech_passes_and_higher_sounds_do_not_fold_into_it(self):
+        self.assertAlmostEqual(self.level(1000), 1, delta=.02)
+        self.assertAlmostEqual(self.level(5000), 1, delta=.02)
+        self.assertLess(self.level(10000), .01)
+
+    def test_loudest_sound_does_not_overflow(self):
+        square = array("h", ([32767] * 7 + [-32768] * 7) * 171 + [0] * 6).tobytes()
+        self.assertGreater(max(array("h", Resampler()(square))), 32000)

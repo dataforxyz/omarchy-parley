@@ -234,8 +234,9 @@ class Session:
         try:
             if track not in self.recordings:
                 self.recordings[track] = sessions.Recording(track)
+                self.recordings[track].resample = audio.Resampler()
             recording = self.recordings[track]
-            recording.write(audio.convert(block, sessions.RECORD_RATE))
+            recording.write(recording.resample(block))
             if not recording.published and self.journal.saved:
                 self.publish_audio()
         except OSError:

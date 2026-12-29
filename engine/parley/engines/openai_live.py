@@ -140,6 +140,12 @@ class OpenAILive:
                 async for chunk in audio:
                     await socket.send_json({"type": "session.input_audio_buffer.append",
                                             "audio": base64.b64encode(chunk).decode()})
+                # The original lost its last word in most live runs without both the
+                # silence and the wait, although the translation was complete.
+                for _ in range(20):
+                    await socket.send_json({"type": "session.input_audio_buffer.append",
+                                            "audio": base64.b64encode(bytes(4800)).decode()})
+                await asyncio.sleep(0.6)
                 finishing = True
                 await socket.send_json({"type": "session.close"})
             else:
