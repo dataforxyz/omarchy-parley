@@ -4,7 +4,7 @@ import base64
 import time
 from collections import deque
 
-from .. import http, ws
+from .. import clock, http, ws
 from .base import EngineError, EngineInfo
 
 
@@ -29,14 +29,28 @@ class Turns:
         self.order = deque()
         self.text = {}
         self.finals = set()
+        self.spans = deque()  # when each commit without an item yet was spoken
+        self.times = {}
         self.shown = None
 
+    def _show(self, item, text, final=False):
+        start, end = self.times.get(item, (None, None))
+        self.out.turn("source", item, text, final=final, start=start, end=end)
+
+    def _place(self, item):
+        if self.spans:
+            self.times[item] = self.spans.popleft()
+
     def _finish(self, item):
-        self.out.turn("source", item, self.text.pop(item), final=True)
+        self._show(item, self.text.pop(item), final=True)
+        self.times.pop(item, None)
         self.finals.remove(item)
 
     def flush(self):
         # On disconnect, commit order where known, then order of first sight.
+        for item in self.text:
+            if item not in self.order:
+                self._place(item)
         for item in (*self.order, *self.text):
             if item in self.finals:
                 self._finish(item)
@@ -45,6 +59,7 @@ class Turns:
         kind = event["type"]
         if kind == "input_audio_buffer.committed":
             self.order.append(event["item_id"])
+            self._place(event["item_id"])
         elif kind == TRANSCRIPT + "failed":
             raise http.api_error(400, event["error"])
         elif kind == TRANSCRIPT + "delta":
@@ -58,7 +73,7 @@ class Turns:
             self.finals.add(item)
             # Correct the displayed words now, even if saving must wait.
             if not self.order or self.order[0] != item:
-                self.out.turn("source", item, self.text[item])
+                self._show(item, self.text[item])
         else:
             return
 
@@ -78,7 +93,7 @@ class Turns:
             return
         partial = self.text.get(item)
         if partial and item not in self.finals and self.shown != (item, partial):
-            self.out.turn("source", item, partial)
+            self._show(item, partial)
             self.shown = (item, partial)
 
 
@@ -86,17 +101,22 @@ async def transcribe(socket, audio, turns, append):
     from ..vad import phrases
 
     buffered = False
+    since = until = 0
 
     async def forward():
-        nonlocal buffered
+        nonlocal buffered, since, until
         async for chunk in audio:
             await append(chunk)
+            until = getattr(chunk, "t", clock.now() - .1) + .1
+            if not buffered:
+                since = until - .1
             buffered = True
             yield chunk
 
-    async def commit():
+    async def commit(start, end):
         nonlocal buffered
         if buffered:
+            turns.spans.append((start, end))
             turns.pending += 1
             if turns.pending > 16:
                 raise EngineError("network", "Transcription stalled")
@@ -104,9 +124,9 @@ async def transcribe(socket, audio, turns, append):
             await socket.send_json({"type": "input_audio_buffer.commit"})
 
     # Tap the VAD's input so the model hears each 100 ms chunk immediately.
-    async for _ in phrases(forward(), 24000, max_seconds=15.0):
-        await commit()
-    await commit()
+    async for phrase in phrases(forward(), 24000, max_seconds=15.0):
+        await commit(phrase.start, phrase.end)
+    await commit(since, until)
 
 
 class OpenAILive:

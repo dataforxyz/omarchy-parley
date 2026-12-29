@@ -56,10 +56,12 @@ class Output(Protocol):
         """Streaming text exactly as it arrived. The core joins, spaces and segments it."""
 
     def turn(self, side: str, turn: str, text: str, final: bool = False,
-             lang: str | None = None) -> None:
+             lang: str | None = None, start: float | None = None,
+             end: float | None = None) -> None:
         """The whole text so far of one provider turn, replacing what it said before.
 
         `turn` is the provider's id. The final text is authoritative, even when empty.
+        Pass `start` and `end` together once the engine knows when the turn was spoken.
         """
 
     def phrase(self, start: float, end: float, source: str | None = None,

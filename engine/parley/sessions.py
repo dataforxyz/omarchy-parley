@@ -15,7 +15,7 @@ from collections import deque
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime
 
-from . import paths
+from . import clock, paths
 
 _DURABLE = {"session.started", "config", "audio", "segment", "insight", "error", "session.ended"}
 _DIR = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
@@ -86,7 +86,7 @@ class Recording:
         self.gap = False
 
     def write(self, pcm):
-        when = pcm.t if hasattr(pcm, "t") else time.time() - len(pcm) / (2 * RECORD_RATE)
+        when = pcm.t if hasattr(pcm, "t") else clock.now() - len(pcm) / (2 * RECORD_RATE)
         if self.start is None:
             self.start = when
         # Count samples, not event-loop jitter. Re-anchor after device loss or

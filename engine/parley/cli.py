@@ -20,6 +20,10 @@ class Parser(argparse.ArgumentParser):
 
 
 def _run(args):
+    if getattr(args, "engine", None) is None and settings.damaged():
+        print("Parley's settings cannot be read. Choose an engine again in Setup, or with "
+              "parley settings set engine=ID", file=sys.stderr)
+        return 1
     config = settings.load()
     for key in settings.LIVE:
         value = getattr(args, key, None)

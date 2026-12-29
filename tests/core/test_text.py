@@ -26,7 +26,7 @@ class Segmentation(unittest.TestCase):
         return [e["text"] for e in self.events if e["type"] == "segment"]
 
     def test_independent_clocks_and_join(self):
-        with patch("parley.segments.time.time") as clock:
+        with patch("parley.segments.clock.now") as clock:
             clock.return_value = 100
             self.them.text("source", "Buenas", "es")
             clock.return_value = 101
@@ -43,7 +43,7 @@ class Segmentation(unittest.TestCase):
 
     def test_pauses_without_spaces_and_punctuation(self):
         for first, last in (("สวัส", "ดี!"), ("您", "好。"), ("今日", "は？")):
-            with patch("parley.segments.time.time") as clock:
+            with patch("parley.segments.clock.now") as clock:
                 clock.return_value = 100
                 self.them.text("source", first)
                 clock.return_value = 101.4
@@ -58,7 +58,7 @@ class Segmentation(unittest.TestCase):
         self.assertEqual(self.finals(), ["Dr. López spent 3.5 minutes in the U.S. office.", "Next!"])
 
     def test_long_stream_and_pairs(self):
-        with patch("parley.segments.time.time") as clock:
+        with patch("parley.segments.clock.now") as clock:
             for i in range(22):
                 clock.return_value = 100 + i
                 self.them.text("source", "a")
@@ -73,6 +73,20 @@ class Segmentation(unittest.TestCase):
         self.assertEqual([e["seg"] for e in self.events if e["type"] == "segment"],
                          [1, 2, 3, 4, 5])
 
+    def test_very_long_text_is_cut_not_lost(self):
+        words = " ".join(f"word{i}" for i in range(2000))
+        self.them.turn("source", "a", words)
+        self.assertLessEqual(len(self.events[-1]["text"]), 4000)
+        self.them.turn("source", "a", words, final=True)
+        self.them.turn("source", "b", "字" * 9000, final=True)
+        finals = self.finals()
+        self.assertLessEqual(max(map(len, finals)), 4000)
+        self.assertEqual(" ".join(finals[:-3]), words)
+        self.assertEqual("".join(finals[-3:]), "字" * 9000)
+        segs = [e["seg"] for e in self.events if e["type"] == "segment"]
+        self.assertEqual(segs, sorted(set(segs)))
+        self.assertEqual(self.events[0]["seg"], segs[0])  # the first piece replaces the partial
+
 
 class VoiceDetection(unittest.IsolatedAsyncioTestCase):
     async def test_slow_consumer_preserves_capture_times(self):
@@ -81,7 +95,7 @@ class VoiceDetection(unittest.IsolatedAsyncioTestCase):
             for i in range(36):
                 yield Chunk((b"\x01\x10" if i % 6 == 0 else b"\0\0") * 1600, 1000 + i / 10)
         phrases = []
-        with patch("parley.vad.time.time", return_value=1000.1) as clock:
+        with patch("parley.vad.clock.now", return_value=1000.1) as clock:
             async for phrase in vad.phrases(captured(), rate):
                 phrases.append(phrase)
                 clock.return_value += 1.4  # wait for each response before reading more

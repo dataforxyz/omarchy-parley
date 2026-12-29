@@ -72,6 +72,8 @@ def transcript(saved=False):
     yield dict(event("session.started", id=sessions[0]["id"], **settings), t=now)
     if not saved:
         yield event("state", state="listening")
+        if settings["saveAudio"]:
+            yield event("recording", on=True)
         while (home / "hold-words").exists():
             time.sleep(.02)
     if settings["saveAudio"] or (saved and (scene in ("speakers", "named") or (home / "unsaved").exists())):
@@ -180,7 +182,8 @@ elif args[0] == "sessions":
             print("[" + " " * (32 * 1024 * 1024) + "]")
         else:
             rows = list(transcript(True))
-            rows.append(event("session.ended", saved=not (home / "unsaved").exists(), reason="stopped"))
+            if not (home / "cut").exists():
+                rows.append(event("session.ended", saved=not (home / "unsaved").exists(), reason="stopped"))
             emit(rows)
     elif args[1] == "delete":
         (home / args[2]).touch()

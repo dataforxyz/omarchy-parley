@@ -11,7 +11,7 @@ import time
 import uuid
 from contextlib import suppress
 
-from . import audio, engines, keys, paths, sessions, settings
+from . import audio, clock, engines, keys, paths, sessions, settings
 from .engines.base import EngineConfig, EngineError
 from .segments import Segments
 
@@ -23,7 +23,7 @@ _CODES = _FATAL | {"internal", "rate-limited", "network", "no-audio-device",
 
 
 def event(kind, **fields):
-    return {"v": 1, "type": kind, "t": time.time(), **fields}
+    return {"v": 1, "type": kind, "t": clock.now(), **fields}
 
 
 class Connection:
@@ -115,6 +115,7 @@ class Track:
         self.stopped = False
         self.active = self.retry = None
         self.delay = .5
+        self.cut = self.former = None
         self.feed = audio.Feed(self.set_state, noisy=name == "me", warning=session.warning)
         self.received = False
         self.capture = asyncio.create_task(audio.capture(
@@ -143,10 +144,18 @@ class Track:
         if self.stopped:
             return
         if block is None:
+            self.settle()
             self.interrupted()
         else:
             self.received = True
             self.session.record(self.name, block)
+            if self.cut and block.t < self.cut:
+                if self.former:
+                    self.former.put_nowait((time.monotonic(), block))
+                elif audio.audible(block):
+                    self.session.warning("missed", self.name)
+                return
+            self.settle()
         previous = self.feed.queue
         self.feed.receive(block)
         if self.feed.queue is None:
@@ -154,12 +163,24 @@ class Track:
         elif self.active is None and self.retry is None:
             self.replace()
 
+    def settle(self):
+        if self.former:
+            self.former.put_nowait(None)
+        self.cut = self.former = None
+
     def replace(self, handover=False, *, new_engine=False):
         if self.retry:
             self.retry.cancel()
             self.retry = None
+        # Sound already inside the recorder was meant for the engine in use when
+        # it was heard, which keeps receiving it until this moment has passed.
+        # After two changes in a row nobody can tell any more, so it is dropped.
+        again = self.cut is not None
+        self.settle()
         if new_engine:
             self.feed.change_engine(self.active)
+        if new_engine or again:
+            self.cut = clock.now() + .1
         if self.feed.queue is None:
             return
         old = self.active
@@ -173,12 +194,17 @@ class Track:
             self.set_state("starting")
         self.active = Connection(self)
         if old:
-            old.queue.put_nowait(None)
+            if self.cut and not again:
+                self.former = old.queue
+            else:
+                old.queue.put_nowait(None)
             old.drain()
 
     def dropped(self, failure, started):
         self.active = None
         fatal = failure.fatal or failure.code in _FATAL
+        if fatal and audio.spoken(self.feed.queue):
+            self.session.warning("missed", self.name)
         self.session.error(failure.code, failure.detail or self.name, fatal)
         if fatal or self.stopped:
             return
@@ -201,6 +227,7 @@ class Track:
 
     def stop(self):
         self.stopped = True
+        self.settle()
         self.capture.cancel()
         self.session.record(self.name, None)
         previous = self.feed.queue
@@ -358,7 +385,7 @@ class Session:
             return {"ok": False, "code": "invalid-command"}
         kind = command.get("cmd")
         if kind == "status":
-            return {"ok": True, "id": self.journal.id, "state": self.state,
+            return {"ok": True, "id": self.journal.id, "state": self.state, "t": clock.now(),
                     "saving": not self.storage_error,
                     "path": str(self.journal.path) if self.journal.saved else None,
                     "usage": self.usage(), "settings": self.current,

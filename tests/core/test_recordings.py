@@ -73,12 +73,12 @@ class Recordings(Scripted):
         await self.until(lambda: "me" not in self.sources)
         late_callback(bytes(audio.RATE // 5))
         self.assertEqual(len(self.samples("me")), 1600)
-        with patch("parley.sessions.time.time", return_value=first + 10.1):
+        with patch("parley.clock.now", return_value=first + 9.8):
             self.change(mic=True)
             await self.until(lambda: "me" in self.sources)
         self.sources["them"][1](None)
         then = next(e["start"] for e in self.log if e["type"] == "audio" and e["track"] == "them")
-        with patch("parley.sessions.time.time", return_value=then + 5.1):
+        with patch("parley.clock.now", return_value=then + 4.8):
             self.send(500)
         await self.until(lambda: len(self.first.calls) == 4)
         await self.end()

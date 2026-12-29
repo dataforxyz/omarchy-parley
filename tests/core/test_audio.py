@@ -101,10 +101,17 @@ class CaptureClock(unittest.IsolatedAsyncioTestCase):
         blocks = []
         # Late by a little: count samples. Late by an hour: the computer slept.
         with patch.object(audio, "_child", child), \
-                patch.object(audio.time, "time", side_effect=[100.1, 100.7, 100.3, 3700.1, 3700.2]):
+                patch.object(audio.clock, "now", side_effect=[100.1, 100.7, 100.3, 3700.1, 3700.2]):
             with self.assertRaises(asyncio.IncompleteReadError):
                 await audio._record("a", RATE, asyncio.Event(), blocks.append)
-        self.assertEqual([round(b.t, 3) for b in blocks], [100, 100.1, 100.2, 3700, 3700.1])
+        for block, t in zip(blocks, [100, 100.1, 100.2, 3700, 3700.1], strict=True):
+            self.assertAlmostEqual(block.t, t, delta=.002)
+
+    async def test_times_ignore_a_corrected_system_clock(self):
+        before = audio.clock.now()
+        with patch("time.time", return_value=before - 3600):
+            self.assertAlmostEqual(audio.clock.now(), before, delta=60)
+            self.assertGreaterEqual(audio.clock.now(), before)
 
 
 class Devices(PrivateAudio, unittest.IsolatedAsyncioTestCase):

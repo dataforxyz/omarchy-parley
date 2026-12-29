@@ -34,13 +34,13 @@ Directories 0700, files 0600. `<id>` is `YYYY-MM-DD_HHMMSS` local time, with `-2
 
 ## Events
 
-One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix seconds, float). Readers ignore unknown types and fields. All text is untrusted.
+One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix seconds, float). A session keeps one clock (`clock.now()`) that includes sleep and ignores corrections of the system clock, so times never run backwards. Readers ignore unknown types and fields. All text is untrusted.
 
 `track` is `them` (computer audio) or `me` (microphone). `side` is `source` or `target`. **The two sides are independent streams**: do not pair them by order. `pair` is present only when an engine really knows that two segments match.
 
 | type | where | fields |
 |---|---|---|
-| `session.started` | both | `id`, `engine`, `mode`, `source`, `target`, `mic`, `saveAudio` (what this session really does), `path` (stdout only) |
+| `session.started` | both | `id`, `engine`, `mode`, `source`, `target`, `mic`, `saveAudio` (what this session set out to do; `recording` says what happens), `path` (stdout only) |
 | `config` | both | same fields, after a live change |
 | `state` | stdout | `state`: `starting`, `listening`, `paused` (long silence, nothing is being sent), `reconnecting`, `stopping` ; optional `code`, `detail` |
 | `partial` | stdout | `seg`, `track`, `side`, `start`, `text` (empty withdraws it): the whole text so far for this segment, replacing the previous one |
@@ -58,9 +58,9 @@ Error `code` values (the UI translates these; `detail` is only extra): `no-key`,
 
 ## Engine process stdin
 
-`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts only the streams it affects, inside the same session: changing `mic` alone leaves the `them` track running). `configure` also takes `"insights":bool`, which applies at once and restarts nothing. A change that cannot work (no key, not set up, unsupported language) is refused: a non-fatal `error`, then a `config` event with the settings still in use, and captions carry on. `"mic":false` stops the recorder at once, before anything else in progress, and the `config` event confirms it; a pending change never brings it back. A replacement for a running stream starts recording before the old one stops, cut at one moment so that nothing is lost or repeated, and the old one drains meanwhile. `source` restarts nothing when the mode is not in the engine's `source_modes`. `configure` affects the live session only; the caller saves the setting separately, `{"cmd":"insight","text":…,"from":…}`.
+`{"cmd":"stop"}`, `{"cmd":"configure","engine":…,"mode":…,"source":…,"target":…,"mic":…}` (any subset; drains and restarts only the streams it affects, inside the same session: changing `mic` alone leaves the `them` track running). `configure` also takes `"insights":bool`, which applies at once and restarts nothing. A change that cannot work (no key, not set up, unsupported language) is refused: a non-fatal `error`, then a `config` event with the settings still in use, and captions carry on. `"mic":false` stops the recorder at once, before anything else in progress, and the `config` event confirms it; a pending change never brings it back. A replacement for a running stream starts recording before the old one stops, cut at one moment so that nothing is lost or repeated, and the old one drains meanwhile. `source` restarts nothing when the mode is not in the engine's `source_modes`. `configure` affects the live session only; the caller saves the setting separately, and the window never saves a change that something else made. `{"cmd":"insight","text":…,"from":…}`.
 
-The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, `saving` (false once an event could not be written to disk), settings in use, `usage`, and current `partials`.
+The control socket takes the same commands, one JSON line per connection, plus `{"cmd":"status"}`, and answers one JSON line: `{"ok":true,…}` or `{"ok":false,"code":…}`. `status` returns `id`, `state`, `path`, `t` (the time now by the session's clock), `saving` (false once an event could not be written to disk), settings in use, `usage`, and current `partials`.
 
 ## Settings
 
@@ -79,7 +79,7 @@ The control socket takes the same commands, one JSON line per connection, plus `
 | `saveAudio` | `false` | bool |
 | `setupDone` | `false` | bool |
 
-Unknown keys are kept on write, invalid values fall back to the default on read. Writes are atomic.
+Unknown keys are kept on write, invalid values fall back to the default on read. Writes are atomic. When the file or its `engine` cannot be read, `settings.damaged()` is true: `setupDone` reads as false, `engine` and `listen` refuse to start without an explicit `--engine`, and only a write that contains `engine` or `setupDone=true` repairs it, so the default cloud engine never replaces a private choice.
 
 ## CLI: `bin/parley`
 
@@ -125,9 +125,9 @@ Every read command takes `--json`. Exit codes: 0 ok, 1 failure, 2 usage, 3 nothi
 `engine/parley/engines/base.py` is the interface. One file per engine in that folder, found automatically. The core owns capture, silence, reconnecting, segmenting, cost and saving. An engine owns one connection: `run()` is one connection from connect to drained close, and is called again after a pause, a drop or a configure.
 
 - `out.warning(code, detail)` reports a non-fatal problem as an `error` event with `fatal: false`, without reconnecting. The core passes on each code at most once every 30 s.
-- `out.turn(side, id, text, final)` is for providers that revise. The core shows it as one replaceable partial and saves only the final text. `out.text` stays for append-only streams.
+- `out.turn(side, id, text, final, lang, start, end)` is for providers that revise; `start` and `end` say when it was spoken, once known. The core shows it as one replaceable partial and saves only the final text. `out.text` stays for append-only streams.
 - `audio` yields `Chunk`s, bytes that carry the time they were heard. `vad.phrases` takes its times from them.
-- **Audio captured for one provider never reaches another.** Waiting audio and the lead-in before speech survive a retry or a handover, and are dropped when the engine changes, with a `missed` warning if they held speech.
+- **Audio captured for one provider never reaches another.** Waiting audio and the lead-in before speech survive a retry or a handover, and are dropped when the engine changes, with a `missed` warning if they held speech. Sound still inside the recorder at a change goes to the engine that was in use when it was heard.
 - `out.handover()` is for a connection that must end soon, such as at a provider's session limit.
 - A raised `EngineError` while draining, or a drain cut off by the deadline, gives a `missed` warning and `complete: false`.
 - An engine may define `async def aclose()`. The core awaits it once, for at most 3 s, after all its `run()` calls have ended: at session exit and when switching to another engine. A later `run()` must still work. Engines must also clean up by themselves if the process is killed.

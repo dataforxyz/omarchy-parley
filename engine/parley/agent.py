@@ -244,7 +244,9 @@ def _tail(seconds=None, lines=None):
         row = _segment(event, {}, settings)
         if row and row["type"] == "partial":
             partials[row["seg"]] = row
-    now = time.time()
+    now = status.get("t")
+    if not _timestamp(now):
+        now = time.time()
     cutoff = now - (seconds or WINDOW) if status and not lines else None
     latest = None
     missed_at = now if status.get("saving") is False else None
@@ -383,6 +385,8 @@ def _stream(args):
         else:
             stream.seek(0)
     done = bool(args.session and sid != live)
+    ended = done  # a saved call already reports its own missing end
+    warned = False
     check = time.monotonic() + 1
     try:
         speakers = _speakers(sid)
@@ -404,14 +408,20 @@ def _stream(args):
                     if row := _record(event, speakers):
                         emit(row)
                     if event.get("type") == "session.ended":
-                        done = True
+                        done = ended = True
                         break
             if done:
+                if stream and not ended and not warned:
+                    emit(_gap({"t": time.time()}))
                 if not args.json:
                     print(END, flush=True)
                 return 0
             if time.monotonic() >= check:
-                done = _status().get("id") != sid
+                status = _status()
+                done = status.get("id") != sid
+                if not done and status.get("saving") is False and not warned:
+                    warned = True
+                    emit(_gap({"t": time.time()}))
                 check = time.monotonic() + 1
                 continue  # One last drain if the engine went away.
             if pipe.poll(200):
@@ -500,7 +510,8 @@ def _matches(query):
     results = []
     remaining = 20
     try:
-        live = _status().get("id")
+        status = _status()
+        live = status.get("id") if status.get("saving") is not False else None
     except (OSError, ValueError):
         live = None  # saved calls stay searchable
     for sid in _ids():

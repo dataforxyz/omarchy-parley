@@ -14,6 +14,7 @@ class Output:
         self.deltas = []
         self.phrases = []
         self.turns = []
+        self.spoken = {}
         self.warnings = []
         self.seconds = 0
         self.handed_over = asyncio.Event()
@@ -25,7 +26,8 @@ class Output:
     def text(self, side, delta, lang=None):
         self.deltas.append((side, delta, lang))
 
-    def turn(self, side, turn, text, final=False, lang=None):
+    def turn(self, side, turn, text, final=False, lang=None, start=None, end=None):
+        self.spoken[turn] = (start, end)
         self.turns.append((side, turn, text, final, lang))
 
     def sent(self, seconds):

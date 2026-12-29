@@ -1,8 +1,8 @@
 """Turn independent source and target deltas into replaceable, then final, text."""
 import re
-import time
 from dataclasses import dataclass
 
+from . import clock
 from .engines.base import EngineConfig
 
 _END = re.compile(r"""[.!?。？！؟]+["'”’»」』)]*""")
@@ -10,6 +10,8 @@ _ABBR = re.compile(
     r"(?i)\b(?:dr|mr|mrs|ms|sr|sra|srta|prof|st|etc|jr|vs|no|pág|ud|uds|[a-z])\.$"
 )
 _UNSPACED = re.compile(r"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+
+_LONGEST = 4000
 
 
 def _boundary(text):
@@ -25,6 +27,15 @@ def _boundary(text):
                 continue
         return end
     return None
+
+
+def _pieces(text):
+    """Readers refuse very long texts, so cut one rather than lose it."""
+    while len(text) > _LONGEST:
+        cut = text.rfind(" ", 1, _LONGEST) if " " in text[1:_LONGEST] else _LONGEST
+        yield text[:cut]
+        text = text[cut:].lstrip()
+    yield text
 
 
 def _needs_space(left, right, lang):
@@ -70,13 +81,14 @@ class Segments:
 
     def _finish(self, side, stream):
         if stream.text.strip():
-            self.emit("segment", seg=stream.seg, track=self.track, side=side,
-                      text=stream.text.strip(), start=stream.start, end=stream.end,
-                      lang=stream.lang)
+            for number, text in enumerate(_pieces(stream.text.strip())):
+                self.emit("segment", seg=next(self.seg_ids) if number else stream.seg,
+                          track=self.track, side=side, text=text,
+                          start=stream.start, end=stream.end, lang=stream.lang)
         stream.text = ""
 
     def flush(self, *, due_only=False):
-        now = time.time()
+        now = clock.now()
         for side, stream in self.streams.items():
             if not due_only or now - stream.last >= 2 or now - stream.opened >= 20:
                 self._finish(side, stream)
@@ -86,9 +98,9 @@ class Segments:
                 self._finish(side, stream)
             self.turns.clear()
 
-    def turn(self, side, turn, text, final=False, lang=None):
+    def turn(self, side, turn, text, final=False, lang=None, start=None, end=None):
         key = (side, turn)
-        now = time.time()
+        now = clock.now()
         if key not in self.turns:
             if not text.strip():
                 return
@@ -98,12 +110,14 @@ class Segments:
         stream.lang = lang or stream.lang
         stream.text = text.strip()
         stream.end = now if self.end is None else self.end
+        if start is not None:
+            stream.start, stream.end = start, end
         if final and stream.text:
             self._finish(side, stream)
         else:
             # An empty revision withdraws an earlier partial without saving it.
             self.emit("partial", seg=stream.seg, track=self.track, side=side,
-                      start=stream.start, lang=stream.lang, text=stream.text)
+                      start=stream.start, lang=stream.lang, text=stream.text[-_LONGEST:])
         if final:
             del self.turns[key]
 
@@ -111,7 +125,7 @@ class Segments:
         if not delta:
             return
         self.flush(due_only=True)
-        now = time.time()
+        now = clock.now()
         stream = self.streams[side]
         if lang:
             stream.lang = lang
@@ -132,7 +146,7 @@ class Segments:
             cut = _boundary(stream.text)
             if cut is None:
                 self.emit("partial", seg=stream.seg, track=self.track, side=side,
-                          start=stream.start, lang=stream.lang, text=stream.text.rstrip())
+                          start=stream.start, lang=stream.lang, text=stream.text.rstrip()[-_LONGEST:])
                 return
             stream.text, delta = stream.text[:cut], stream.text[cut:]
             self._finish(side, stream)
@@ -147,5 +161,6 @@ class Segments:
         for side, text in texts.items():
             if text:
                 language = lang if side == "source" and lang else self.streams[side].lang
-                self.emit("segment", seg=next(self.seg_ids), track=self.track,
-                          side=side, text=text, start=start, end=end, lang=language, **pair)
+                for piece in _pieces(text):
+                    self.emit("segment", seg=next(self.seg_ids), track=self.track,
+                              side=side, text=piece, start=start, end=end, lang=language, **pair)

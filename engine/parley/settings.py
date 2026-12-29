@@ -34,16 +34,32 @@ def valid(key, value):
     return key in DEFAULTS and type(value) is bool
 
 
-def load() -> dict:
+def damaged() -> bool:
+    """Whether the engine somebody picked can no longer be read.
+
+    The default engine sends audio away, so it must never stand in for a lost choice.
+    """
+    raw = _read()
+    return raw is None or "engine" in raw and not valid("engine", raw["engine"])
+
+
+def _read():
     try:
         raw = json.loads(paths.settings_file().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError, RecursionError):
-        raw = {}
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def load() -> dict:
     result = DEFAULTS.copy()
-    if isinstance(raw, dict):
-        for key, value in raw.items():
-            if key not in DEFAULTS or valid(key, value):
-                result[key] = value
+    for key, value in (_read() or {}).items():
+        if key not in DEFAULTS or valid(key, value):
+            result[key] = value
+    if damaged():
+        result["setupDone"] = False  # ask again which engine to use
     if not result["showSource"] and not result["showTarget"]:
         result["showSource"] = result["showTarget"] = True
     return result
@@ -57,6 +73,8 @@ def update(changes: dict) -> dict:
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        if damaged() and not ("engine" in changes or changes.get("setupDone")):
+            raise ValueError("choose an engine first")
         result = load() | changes
         if not result["showSource"] and not result["showTarget"]:
             raise ValueError("both sides hidden")

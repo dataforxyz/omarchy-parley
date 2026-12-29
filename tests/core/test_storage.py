@@ -1,10 +1,11 @@
 import json
 import os
+import subprocess
 import unittest
 from unittest.mock import patch
 
 from parley import keys, paths, sessions, settings
-from support import PrivateHome
+from support import CLI, PrivateHome
 
 
 class Settings(PrivateHome, unittest.TestCase):
@@ -31,8 +32,25 @@ class Settings(PrivateHome, unittest.TestCase):
                                     "showSource": False, "textSize": "30", "target": []}))
         settings.update({"mic": True})
         self.assertEqual(settings.load(), settings.DEFAULTS | {"extra": ["hello"], "mic": True})
-        path.write_text("{")
-        self.assertEqual(settings.load(), settings.DEFAULTS)
+
+    def test_a_lost_engine_choice_never_becomes_the_cloud(self):
+        path = paths.settings_file()
+        for text in ("{", "[]", '{"engine": "gone", "setupDone": true, "textSize": 20}'):
+            settings.update({"engine": "local", "setupDone": True})
+            self.assertFalse(settings.damaged())
+            path.write_text(text)
+            self.assertTrue(settings.damaged())
+            self.assertFalse(settings.load()["setupDone"])
+            for command in ("engine", "listen"):
+                done = subprocess.run([CLI, command], stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=30)
+                self.assertEqual((done.returncode, done.stdout), (1, b""))
+                self.assertIn(b"Choose an engine", done.stderr)
+            with self.assertRaises(ValueError):
+                settings.update({"textSize": 18})
+            self.assertEqual(path.read_text(), text)
+        self.assertEqual(settings.update({"engine": "local"})["textSize"], 20)
+        self.assertFalse(settings.damaged())
 
 
 class Journals(PrivateHome, unittest.TestCase):

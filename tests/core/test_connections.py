@@ -9,7 +9,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from parley import audio, core, engines, keys, sessions, settings
+from parley import audio, clock, core, engines, keys, sessions, settings
 from parley.engines.base import Chunk, EngineError, EngineInfo
 from support import CLI, PrivateHome
 
@@ -106,9 +106,10 @@ class Scripted(PrivateHome, unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
         self.fail(f"condition not reached, events {self.log}")
 
-    def send(self, sample, track="them"):
+    def send(self, sample, track="them", heard=.2):
+        # By default late enough to be past the moment of any engine change.
         rate, receive = self.sources[track]
-        receive(struct.pack("<h", sample) * (rate // 10))
+        receive(Chunk(struct.pack("<h", sample) * (rate // 10), clock.now() + heard))
 
     def change(self, **changes):
         self.assertTrue(self.session.command(dict(cmd="configure", **changes))["ok"])
@@ -128,6 +129,45 @@ class Switches(Scripted):
         self.send(222)
         await self.until(lambda: len(self.first.calls) == 2 and self.first.calls[1].blocks)
         self.assertEqual(self.first.calls[1].blocks, [222])
+        self.assertTrue(any(e.get("code") == "missed" for e in self.log))
+
+    async def test_sound_inside_the_recorder_stays_with_its_engine(self):
+        old = self.first.calls[0]
+        self.unlock.set()
+        self.change(engine="next")
+        await self.until(lambda: self.next.calls)
+        self.send(777, heard=-.08)  # began before the change, arrived after it
+        self.send(222)
+        await self.until(lambda: self.next.calls[0].blocks and old.drained)
+        self.assertEqual((old.blocks, self.next.calls[0].blocks), ([100, 777], [222]))
+        self.assertTrue(self.session.complete)
+        # Two changes in a row: nobody knows whose sound it is, so nobody gets it.
+        self.change(engine="openai-live")
+        await self.until(lambda: self.session.engine is self.first)
+        self.change(engine="next")
+        await self.until(lambda: self.session.engine is self.next)
+        self.send(888, heard=-.08)
+        self.send(333)
+        await self.until(lambda: any(333 in c.blocks for c in self.next.calls))
+        heard = [b for c in self.first.calls + self.next.calls for b in c.blocks]
+        self.assertNotIn(888, heard)
+        self.assertFalse(self.session.complete)
+
+    async def test_refused_key_after_a_change_reports_unheard_speech(self):
+        async def refuse(cfg, stream, out):
+            await refused.wait()
+            raise EngineError("bad-key", fatal=True)
+
+        refused = asyncio.Event()
+        self.next.run = refuse
+        self.unlock.set()
+        self.first.calls[0].release.set()
+        self.change(engine="next")
+        await self.until(lambda: self.session.engine is self.next)
+        self.send(5000)
+        refused.set()
+        await self.task
+        self.assertFalse(self.log[-1]["complete"])
         self.assertTrue(any(e.get("code") == "missed" for e in self.log))
 
     async def test_engine_switch_clears_lead_in_even_when_paused(self):
@@ -182,10 +222,10 @@ class Switches(Scripted):
         await self.until(self.lookup.is_set)
         self.send(101)
         self.unlock.set()
-        await self.until(lambda: old.drained and self.next.calls)
-        self.assertFalse(self.first.closed)
+        await self.until(lambda: self.next.calls)
         self.send(102)
-        await self.until(lambda: self.next.calls[0].blocks)
+        await self.until(lambda: old.drained and self.next.calls[0].blocks)
+        self.assertFalse(self.first.closed)
         self.assertEqual(old.blocks, [100, 101])
         self.assertEqual(self.next.calls[0].blocks, [102])
         old.out.text("source", "openai-live-secret next-secret.")

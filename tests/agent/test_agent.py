@@ -239,6 +239,7 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("missed", self.mcp(search)[0]["result"]["content"][0]["text"])
         server.status["saving"] = False
         self.assertIn("missed", self.cli("tail"))
+        self.assertIn("missed", self.mcp(search)[0]["result"]["content"][0]["text"])
         server.status["id"] = "../outside"
         self.assertIn("hola", self.mcp(search)[0]["result"]["content"][0]["text"])
 
@@ -334,7 +335,21 @@ class AgentTests(unittest.TestCase):
         self.assertIn("¿mañana?", self.line(proc))
         server.status = {"ok": False, "code": "not-running"}
         self.finished(proc)
-        self.assertIn(b"</untrusted-transcript>", proc.stdout.read())
+        rest = proc.stdout.read()
+        self.assertIn(b"</untrusted-transcript>", rest)
+        self.assertIn(b"missed", rest)  # it never said goodbye
+
+    def test_follow_warns_once_when_nothing_is_saved_any_more(self):
+        server = self.control()
+        path = self.save(words(1, "already seen"))
+        proc = self.follow("--json")
+        self.assertTrue(server.requested.wait(HANG))
+        server.status["saving"] = False
+        self.assertEqual(json.loads(self.line(proc))["code"], "missed")
+        with path.open("ab") as stream:
+            stream.write(encode(event("session.ended")))
+        self.finished(proc)
+        self.assertEqual(proc.stdout.read(), b"")
 
     def test_live_follow_emits_finish_order_with_starts_and_gaps(self):
         self.control()

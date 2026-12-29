@@ -30,6 +30,7 @@ from collections import deque
 from contextlib import asynccontextmanager, suppress
 from operator import mul
 
+from . import clock
 from .engines.base import Chunk
 from .vad import rms
 
@@ -102,13 +103,13 @@ async def _record(device, rate, ready, receive):
             async with asyncio.timeout(3):
                 block = first + await proc.stdout.readexactly(rate // 10 * 2 - len(first))
                 first = b""
-            # Count samples so buffering cannot blur the times, but follow the
-            # clock again after the computer slept or its time was corrected.
-            now = time.time() - .1
-            if stamp is None or abs(now - stamp) > 2:
+            # Count samples so buffering cannot blur the times. Lean slightly
+            # towards the clock for drift, and jump ahead after a sleep.
+            now = clock.now() - .1
+            if stamp is None or now - stamp > 2:
                 stamp = now
             receive(Chunk(block, stamp))
-            stamp += .1
+            stamp += .1 + max(-.0005, min(.0005, now - stamp))
 
 
 async def capture(track, rate, fixed, receive, switched=None):
@@ -151,6 +152,19 @@ async def capture(track, rate, fixed, receive, switched=None):
         delay = min(delay * 2, 5)
 
 
+def audible(block):
+    return rms(block) >= _SILENCE
+
+
+def spoken(queue):
+    """Whether audio nobody will read any more held a sound. Empties the queue."""
+    found = False
+    while queue is not None and not queue.empty():
+        item = queue.get_nowait()
+        found = found or bool(item) and audible(item[1])
+    return found
+
+
 class Feed:
     """One bounded queue per uninterrupted stretch of audio, across reconnects."""
 
@@ -185,11 +199,8 @@ class Feed:
         self.lead.clear()
         if not active and self.queue is not None:
             old, self.queue = self.queue, asyncio.Queue()
-            while not old.empty():
-                _, block = old.get_nowait()
-                if rms(block) >= _SILENCE:
-                    self.warning("missed")
-                    break
+            if spoken(old):
+                self.warning("missed")
 
     def receive(self, block):
         if block is None:
@@ -200,7 +211,7 @@ class Feed:
             return
         now = time.monotonic()
         if not isinstance(block, Chunk):
-            block = Chunk(block, time.time() - len(block) / (2 * RATE))
+            block = Chunk(block, clock.now() - len(block) / (2 * RATE))
         self.quiet = self.quiet + 1 if self.silent(block) else 0
         if self.quiet > _MUTE:
             self.lead.append((now, block))

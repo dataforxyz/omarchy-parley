@@ -40,6 +40,8 @@ Item {
   property int elapsed: 0
   property var cost: null
   property var dirty: ({})
+  // Saved values that something else, such as an agent, changed for this call only.
+  property var borrowed: ({})
   property bool writing: false
   property bool savingKey: false
   readonly property bool busy: starting || active
@@ -126,7 +128,9 @@ Item {
     const next = Data.settings(Object.assign({}, settings, values))
     const patch = {}
     for (let name of Object.keys(next)) {
-      if (next[name] === settings[name]) continue
+      // Picking a borrowed value on purpose makes it the saved one too.
+      if (next[name] === settings[name] && !(name in values && name in borrowed)) continue
+      delete borrowed[name]
       dirty[name] = next[name]
       if (["engine", "mode", "source", "target", "mic", "insights"].includes(name)) patch[name] = next[name]
     }
@@ -231,6 +235,8 @@ Item {
     killTimeout.stop()
     active = false
     savingAudio = false
+    settings = Data.settings(Object.assign({}, settings, borrowed))
+    borrowed = ({})
     stopping = false
     if (failed && !problem) problem = "crashed"
     phase = failed || (problem && ended) ? "error" : "idle"
@@ -274,7 +280,6 @@ Item {
         !Data.code(e.source) || !Data.code(e.target) || typeof e.mic !== "boolean") return
     if (e.type === "session.started") {
       live.reset()
-      savingAudio = e.saveAudio === true
       // A terminal edit may have landed during startup. Reflect the new
       // default in Setup without writing it back over newer preferences.
       if (typeof e.saveAudio === "boolean" && e.saveAudio !== settings.saveAudio)
@@ -289,14 +294,22 @@ Item {
     // A mic-only acknowledgement may arrive while the provider change is
     // still pending (or vice versa). A refusal explicitly confirms a rollback.
     const changes = {}
+    const rollback = {}
     const refused = configurationRefused
     configurationRefused = false
     for (const k of ["engine", "mode", "source", "target", "mic"]) {
       if (e.type === "config" && !refused && k in pending && pending[k] !== e[k]) continue
+      const mine = k in pending
       delete pending[k]
-      if (settings[k] !== e[k]) changes[k] = e[k]
+      if (settings[k] === e[k]) continue
+      if (mine) rollback[k] = e[k]
+      else {
+        if (!(k in borrowed)) borrowed[k] = settings[k]
+        changes[k] = e[k]
+      }
     }
-    if (Object.keys(changes).length) change(changes, false)
+    if (Object.keys(changes).length) settings = Data.settings(Object.assign({}, settings, changes))
+    if (Object.keys(rollback).length) change(rollback, false)
   }
 
   function receive(line) {
@@ -424,6 +437,10 @@ Item {
       }
       service.cursor = end
       if (end === service.events.length) {
+        // Only a crash or a full disk leaves a finished call without its ending.
+        const last = service.events[end - 1]
+        if ((!last || last.type !== "session.ended") &&
+            !(service.active && service.archivedId === service.sessionId)) service.archive.incomplete = true
         service.cancelQuery()
         if (service.archive.incomplete) service.report("incomplete")
         if (service.archive.audio) service.speakers.load(service.archivedId)

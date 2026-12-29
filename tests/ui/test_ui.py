@@ -245,9 +245,35 @@ class Window(unittest.TestCase):
             self.assertEqual(0, state["count"])
             d.event("session.started", id="2026-06-24_090000", engine="openai-live", mode="translate",
                     source="es", target="en", mic=True, saveAudio=True)
+            with self.subTest("the setting alone is not a recording"):
+                self.assertNotIn("Saving audio", d.state()["barTip"])
+            d.event("recording", on=True)
             self.assertIn("Saving audio", d.state()["barTip"])
             self.assertIn("Saving audio", " ".join(d.probe("labels")))
             (d.work / "hold-words").unlink()
+
+    def test_change_from_elsewhere_lasts_one_call(self):
+        with display("empty") as d:
+            d.click("Start")
+            d.until(lambda s: s["phase"] == "listening")
+            before = d.state()["settings"]
+            ident = "2026-06-24_090000"
+            state = d.event("config", id=ident, engine="google-live", mode="translate", source="es",
+                            target="fr", mic=True, saveAudio=False)
+            self.assertEqual((state["settings"]["engine"], state["settings"]["mic"]), ("google-live", True))
+            d.click("Stop")
+            state = d.until(lambda s: s["phase"] == "idle")
+            self.assertEqual(state["settings"], before)
+            self.assertFalse([c for c in d.calls() if c.get("args", [""])[:2] == ["settings", "set"]])
+
+    def test_history_marks_a_call_cut_short(self):
+        for ended in (True, False):
+            with self.subTest(ended=ended), display("history") as d:
+                if not ended:
+                    (d.work / "cut").touch()
+                d.keys("Return")
+                d.until(lambda s: s["page"] == "archive")
+                self.assertEqual(d.state()["notice"], "" if ended else "incomplete")
 
     def test_storage_failures(self):
         with display("recording", "420x260") as d:

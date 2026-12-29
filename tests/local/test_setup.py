@@ -120,6 +120,30 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(self.fetch.call_count, downloads + 1)
             downloads += 1
 
+    def test_damage_found_but_not_repaired_is_not_ready(self):
+        self.run_cli("--yes")
+        path = self.models / "small/model.bin"
+        sound = path.read_bytes()
+        path.write_bytes(bytes(len(sound)))
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            self.run_cli("--yes", code=1)
+        self.assertFalse(localsetup.ready())
+        self.run_cli("--yes")
+        self.assertTrue(localsetup.ready())
+        self.assertEqual(path.read_bytes(), sound)
+
+    def test_linked_parts_are_refused(self):
+        for part in (self.runtime / "lib", self.models / "small/model.bin"):
+            self.run_cli("--yes")
+            moved = part.with_name("moved")
+            part.rename(moved)
+            part.symlink_to(moved)
+            self.assertFalse(localsetup.ready())
+            if part.name == "lib":
+                self.run_cli("--yes", code=1)
+            part.unlink()
+            moved.rename(part)
+
     def test_hash_and_size_failures(self):
         for bad in (b"broken", b"short", b"too long"):
             with self.subTest(bad=bad):

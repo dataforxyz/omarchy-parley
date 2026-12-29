@@ -47,6 +47,8 @@ def ready(kind="local") -> bool:
                 or marker.read_text() != _signature(kind)):
             return False
         lib = runtime / "lib"
+        if lib.is_symlink() or any((models / f.name).is_symlink() for f in files):
+            return False
         if not all((models / f.name).is_file() and (models / f.name).stat().st_size == f.size
                    for f in files):
             return False
@@ -175,12 +177,13 @@ def _prune(path):
             raise
 
 
-def _fetch(tree, item, progress):
+def _fetch(tree, item, progress, damaged):
     path = tree.destination(item.name)
     if path.is_file() and not path.is_symlink() and path.stat().st_size == item.size:
         if _digest(path) == item.sha256:
             progress(item.size)
             return
+    damaged()
     part = tree.root / ".part"
     part.unlink(missing_ok=True)
     digest = hashlib.sha256()
@@ -234,22 +237,29 @@ def _install(kind, progress):
     runtime, models = [_Tree(root, create=True) for root in locations(kind)]
     runtime.reserve([".ready", ".ready.tmp", ".sums", ".sums.tmp", ".part", *(f.name for f in packages)])
     models.reserve([".part", *(f.name for f in files)])
+    marker = runtime.root / ".ready"
+
+    def damaged():  # unusable from now on, even if the repair fails
+        marker.unlink(missing_ok=True)
+
     if not sound:
-        (runtime.root / ".ready").unlink(missing_ok=True)
+        damaged()
     done = 0
     for tree, artifacts in ((runtime, packages), (models, files)):
         for item in artifacts:
             if tree is models or not sound:
-                _fetch(tree, item, lambda n: progress(item.name, done + n))
+                _fetch(tree, item, lambda n: progress(item.name, done + n), damaged)
             done += item.size
     if sound:
+        if not marker.exists():
+            _atomic(marker, _signature(kind).encode())
         return
     for wheel in packages:
         _unpack(runtime, wheel)
         (runtime.root / wheel.name).unlink()
     sums = {name: _digest(runtime.root / name) for name in runtime.names if name.startswith("lib/")}
     _atomic(runtime.root / ".sums", json.dumps(sums).encode())
-    _atomic(runtime.root / ".ready", _signature(kind).encode())
+    _atomic(marker, _signature(kind).encode())
     if not ready(kind):
         raise ValueError("Local runtime is incomplete.")
 

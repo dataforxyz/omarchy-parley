@@ -13,6 +13,7 @@ from support import Output, chunks, run
 from parley.engines.base import Chunk, EngineError
 from parley.engines.openai_live import ENGINE as LIVE
 from parley.engines.openai_phrases import ENGINE as PHRASES
+from parley.vad import Phrase
 
 
 class OpenAITests(unittest.IsolatedAsyncioTestCase):
@@ -214,7 +215,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             async for chunk in audio:
                 await asyncio.wait_for(early.wait(), 30)
                 if not chunk:  # No boundary in this recording.
-                    yield None
+                    yield
 
         async def handler(peer):
             peer.upgrade()
@@ -284,6 +285,8 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         out = await run(LIVE, handler, "transcribe", audio=chunks(4))
         self.assertIn(("source", "a", "We can deliver", False, None), out.turns)
         self.assertEqual([item for _, item, _, final, _ in out.turns if final], list("abcd"))
+        # Each turn keeps the time of its own phrase, however late its text came.
+        self.assertEqual([out.spoken[item][0] - 1700000000 for item in "abc"], [0, 1, 2])
         self.assertEqual(out.transcript("source"), "We can't deliver before Friday. Next week.")
         self.assertFalse(out.deltas)
 
@@ -404,7 +407,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         async def vad(audio, rate, **options):
             async for _ in audio:
                 await boundary.wait()
-                yield None
+                yield Phrase(b"", 1700000000, 1700000000.1)
 
         async def handler(peer):
             peer.upgrade()
@@ -451,6 +454,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             await run(LIVE, handler, "transcribe", audio=chunks(5), out=out)
         self.assertEqual(result.exception.code, "no-credit")
         self.assertEqual(out.transcript("source"), "B C D E")
+        self.assertEqual([out.spoken[item][0] - 1700000000 for item in "bcde"], [1, 2, 3, 4])
 
     async def test_capture_times_reach_vad_and_short_phrases_use_last_language(self):
         for engine in (LIVE, PHRASES):

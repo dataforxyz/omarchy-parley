@@ -1,9 +1,10 @@
 """Cut mono PCM16 into phrases using short-time energy."""
 import math
-import time
 from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+
+from . import clock
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ async def phrases(audio: AsyncIterator[bytes], rate: int, max_seconds=7.0,
         # Untimed inputs (e.g. a WAV) have a continuous sample clock.
         start = getattr(chunk, "t", end)
         if start is None:
-            start = time.time() - len(chunk) / (2 * rate)
+            start = clock.now() - len(chunk) / (2 * rate)
         if end is not None and abs(start - end) > .001:
             if voiced >= 3:
                 yield Phrase(bytes(buf), end - len(buf) / (2 * rate), end)
