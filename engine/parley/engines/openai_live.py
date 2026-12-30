@@ -142,10 +142,9 @@ class OpenAILive:
     def available(self):
         return None
 
-    async def run(self, config, audio, out):
+    def session(self, config):
         headers = {"Authorization": f"Bearer {http.credentials(config)}"}
-        translate = config.mode == "translate"
-        if translate:
+        if config.mode == "translate":
             if config.target not in TARGETS:
                 raise EngineError("unsupported-language", fatal=True)
             path = "/v1/realtime/translations?model=gpt-realtime-translate"
@@ -162,7 +161,14 @@ class OpenAILive:
                 "format": {"type": "audio/pcm", "rate": self.info.rate},
                 "transcription": transcription, "turn_detection": None,
             }}}
-        ready = asyncio.Event()
+        return (http.endpoint("openai", path, websocket=True), headers,
+                {"type": "session.update", "session": session}, lambda e: e["type"] == "session.updated")
+
+    async def check(self, config):
+        return await ws.stream(*self.session(config))
+
+    async def run(self, config, audio, out):
+        translate = config.mode == "translate"
         turns = Turns(out)
         finishing = False
 
@@ -174,8 +180,6 @@ class OpenAILive:
                 await socket.send_json({"type": kind, "audio": base64.b64encode(chunk).decode()})
                 out.sent(len(chunk) / (2 * self.info.rate))
 
-            async with asyncio.timeout(6):
-                await ready.wait()
             if translate:
                 async for chunk in audio:
                     await append(chunk)
@@ -197,10 +201,7 @@ class OpenAILive:
                 expiry = event.get("session", {}).get("expires_at")
                 if expiry:
                     limit.shorten(expiry - time.time())
-            if kind == "session.updated" and not ready.is_set():
-                out.ready()
-                ready.set()
-            elif not translate:
+            if not translate:
                 turns.event(event)
                 return finishing and not turns.pending
             elif kind == "session.input_transcript.delta":
@@ -213,9 +214,7 @@ class OpenAILive:
                 return True
 
         try:
-            await ws.stream(http.endpoint("openai", path, websocket=True), headers,
-                            {"type": "session.update", "session": session}, send, receive,
-                            out=out, seconds=60 * 60)
+            await ws.stream(*self.session(config), send, receive, out=out, seconds=60 * 60)
         finally:
             turns.flush()
 

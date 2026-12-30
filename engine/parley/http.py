@@ -54,6 +54,8 @@ def api_error(status, body, *, phrase=False):
     if isinstance(body, bytes):
         body = body.decode(errors="replace")
     message = str(body).lower()
+    if status == 401 and any(s in message for s in ("missing scopes", "insufficient_scope", "insufficient permissions")):
+        return EngineError("engine-refused", fatal=True)
     if status == 401 or any(s in message for s in (
             "invalid_api_key", "api_key_invalid", "unauthenticated", "api key not valid",
             "invalid api key", "incorrect api key", "authentication_error")):
@@ -167,6 +169,11 @@ def retry_delay(headers):
         return random.uniform(0.25, 0.5)
 
 
+async def get(url, headers):
+    url = urlsplit(url)
+    return await _json(url, request("GET", url, {**headers, "Connection": "close"}), 6, 65536)
+
+
 async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024, on_upload=None):
     """Retry once before sending or on explicit temporary refusal. Never replay
     an upload of unknown outcome, e.g. if the connection drops after writing.
@@ -179,7 +186,11 @@ async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024, o
     if len(body) > 8 * 1024 * 1024:
         raise EngineError("engine-refused", "Upload too large")
     headers = {**headers, "Connection": "close", "Content-Type": mime, "Content-Length": len(body)}
-    request_bytes = request("POST", url, headers) + body
+    return await _json(url, request("POST", url, headers) + body, timeout, limit,
+                       phrase=True, on_upload=on_upload)
+
+
+async def _json(url, request_bytes, timeout, limit, *, phrase=False, on_upload=None):
     try:
         async with asyncio.timeout(timeout) as deadline:
             for attempt in range(2):
@@ -188,7 +199,7 @@ async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024, o
                 except ssl.SSLError:
                     raise
                 except OSError:
-                    if attempt:
+                    if not phrase or attempt:
                         raise
                     await asyncio.sleep(0.2)
                     continue
@@ -202,7 +213,7 @@ async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024, o
                         raw = await read_body(reader, fields, limit)
                     except (ValueError, EOFError, asyncio.LimitOverrunError):
                         if not 200 <= status < 300:
-                            raise api_error(status, b"", phrase=True) from None
+                            raise api_error(status, b"", phrase=phrase) from None
                         raise
                 finally:
                     writer.transport.abort()
@@ -211,8 +222,8 @@ async def post(url, headers, data, *, wav=None, timeout=10, limit=1024 * 1024, o
                     if not isinstance(result, dict):
                         raise ValueError
                     return result
-                error = api_error(status, raw, phrase=True)
-                if (attempt or error.fatal or status not in (408, 409, 429, 500, 503)
+                error = api_error(status, raw, phrase=phrase)
+                if (not phrase or attempt or error.fatal or status not in (408, 409, 429, 500, 503)
                         or fields.get("x-should-retry", "").lower() == "false"):
                     raise error
                 delay = retry_delay(fields)

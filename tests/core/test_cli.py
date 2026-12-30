@@ -1,7 +1,9 @@
 import json
 import os
+import select
 import subprocess
 import sys
+import time
 import unittest
 from dataclasses import fields
 from pathlib import Path
@@ -55,6 +57,26 @@ class Cli(PrivateHome, unittest.TestCase):
         secret = "do-not-print-this"
         result = self.cli(CLI, "key", "set", "example", secret, code=2)
         self.assertNotIn(secret.encode(), result.stdout + result.stderr)
+
+    def test_missing_locked_and_malformed_keys_fail_locally(self):
+        for script, code in (("exit 1", "no-key"), ("echo locked >&2; exit 1", "keyring"),
+                             ("echo 'malformed key'", "bad-key")):
+            self.script("secret-tool", script)
+            result = self.cli(CLI, "key", "check", "openai-live", "translate", "auto", "en", "--json", code=1)
+            self.assertEqual(json.loads(result.stdout), {"type": "error", "code": code})
+            self.assertEqual(result.stderr, b"")
+
+    def test_cancelling_a_key_check_stops_a_blocked_lookup(self):
+        self.script("secret-tool", 'echo $$ > "$HOME/lookup"; exec sleep 8')
+        marker = self.root / "lookup"
+        with subprocess.Popen([CLI, "key", "check", "openai-live", "translate", "auto", "en"]) as proc:
+            while proc.poll() is None and not (marker.exists() and marker.read_text()):
+                time.sleep(.01)
+            child = os.pidfd_open(int(marker.read_text()))
+            self.addCleanup(os.close, child)
+            proc.terminate()
+            proc.wait(timeout=2)
+            self.assertTrue(select.select([child], [], [], 1)[0], "keyring lookup outlived cancellation")
 
     def test_closed_output(self):
         closed = ("sh", "-c", 'exec "$@" >&-', "sh", CLI)

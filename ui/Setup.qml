@@ -39,13 +39,13 @@ Form {
     desk.setup = false
     service.begin()
   }
-  function submit() {
+  function submit(listen = true) {
     if (!start.enabled) {
       if (keyVisible) secret.forceActiveFocus()
       return
     }
     if (keyVisible) {
-      service.saveKey(secret.text.trim(), setup.finish)
+      service.saveKey(secret.text.trim(), listen ? setup.finish : savedKey.focusCheck)
       secret.clear()
     } else finish()
   }
@@ -77,12 +77,15 @@ Form {
       }
       Tool {
         iconText: "󰋗"
-        label: setup.tr.t("help")
+        label: setup.desk.cramped ? "" : setup.tr.t("help")
+        hint: label ? "" : setup.tr.t("help")
         onClicked: setup.desk.showHelp()
       }
       Tool {
         visible: setup.service.settings.setupDone
-        label: setup.tr.t("back")
+        label: setup.desk.cramped ? "" : setup.tr.t("back")
+        iconText: label ? "" : "󰁍"
+        hint: label ? "" : setup.tr.t("back")
         onClicked: setup.desk.setup = false
       }
     }
@@ -99,37 +102,57 @@ Form {
       text: setup.engine ? setup.desk.engineSummary(setup.engine) : ""
       color: setup.desk.accent
     }
-    RowLayout {
+    SavedKey {
+      id: savedKey
+      desk: setup.desk
       visible: !!setup.engine && !!setup.engine.provider && !setup.keyVisible
-      Label {
-        Layout.fillWidth: true
-        text: setup.tr.t("keyStored")
-      }
-      Tool { label: setup.tr.t("replace"); onClicked: { setup.replaceKey = true; secret.forceActiveFocus() } }
+      onReplace: { setup.replaceKey = true; secret.forceActiveFocus() }
     }
-    RowLayout {
+    GridLayout {
+      id: entry
       visible: setup.keyVisible
       Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      columns: width < Style.space(380) ? 2 : 3
       Field {
         id: secret
         enabled: !setup.service.savingKey
+        Layout.columnSpan: entry.columns === 2 ? 2 : 1
+        Layout.minimumWidth: 0
         Layout.fillWidth: true
         password: true
         passwordMaskDelay: 0
+        font.pixelSize: setup.desk.cramped ? Style.font.bodySmall : Style.font.subtitle
         font.letterSpacing: text.length ? Math.round(Style.font.subtitle / 4) : 0
         maximumLength: 16384
         inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
         hint: setup.tr.t("keyHint").arg(setup.desk.provider(setup.engine))
         Accessible.description: hint
-        onAccepted: setup.submit()
+        onAccepted: setup.submit(false)
       }
       Tool {
-        visible: !!setup.keyPage
+        visible: !!setup.keyPage && !secret.text.trim()
+        Layout.fillWidth: entry.columns === 2
         label: setup.tr.t("getKey")
         hint: setup.keyPage
         Accessible.name: label + " · " + setup.desk.provider(setup.engine)
         iconText: "󰏌"
         onClicked: Qt.openUrlExternally(setup.keyPage)
+      }
+      Tool {
+        visible: !!secret.text.trim()
+        Layout.fillWidth: entry.columns === 2
+        label: setup.tr.t("saveKey")
+        bordered: true
+        enabled: start.enabled
+        onClicked: setup.submit(false)
+      }
+      Tool {
+        visible: setup.replaceKey && !setup.requireKey
+        Layout.fillWidth: entry.columns === 2
+        label: setup.tr.t("cancel")
+        enabled: !setup.service.savingKey
+        onClicked: { setup.reset(); savedKey.focusCheck() }
       }
     }
     Paragraph {

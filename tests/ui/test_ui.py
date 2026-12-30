@@ -56,6 +56,17 @@ tools = ("sway", "swaymsg", "qs", "quickshell", "wtype", "grim", "wl-paste")
 
 @unittest.skipUnless((OMARCHY / "shell").exists() and all(map(shutil.which, tools)), "Omarchy and headless sway required")
 class Window(unittest.TestCase):
+    def test_middle_click_opens_settings_before_any_call(self):
+        with display("host-idle", "1140x760") as d:
+            self.assertEqual(d.calls(), [])
+            d.pointer(1118, 14, "press button2", "release button2")
+            d.wait(lambda: {"args": ["engines"]} in d.calls())
+            d.wait(lambda: '"Parley"' in d.run("swaymsg", "-rt", "get_tree"))
+            config = d.work / "home/.config/omarchy/shell.json"
+            d.keys("Tab", "Tab", "Tab", "Return")
+            d.wait(lambda: json.loads(config.read_text())["bar"]["layout"]["right"][0].get("showIcon") is False)
+            self.assertEqual(d.calls(), [{"args": ["settings", "get"]}, {"args": ["engines"]}])
+
     def test_settings_in_the_bar_and_when_hidden(self):
         with display("host", "1140x760") as d:
             config = d.work / "home/.config/omarchy/shell.json"
@@ -944,6 +955,71 @@ class Window(unittest.TestCase):
             d.until(lambda s: s["settings"]["textSize"] == 18)
             d.wait(lambda: (d.work / "prefs").exists() and json.loads((d.work / "prefs").read_text())["textSize"] == 18)
 
+    def test_check_saved_key_without_starting_captions(self):
+        with display("first", "574x740") as d:
+            def labels():
+                return d.probe("labels")
+
+            self.assertNotIn("Check key", labels())
+            d.click("Paste your OpenAI API key")
+            d.keys(text="test-only")
+            d.click("Save key")
+            d.wait(lambda: any(b["name"] == "Check key" and b["focused"] for b in d.tools()))
+            self.assertNotIn("check", str(d.calls()))
+            hold = d.work / "hold"
+            hold.touch()
+            d.keys("Return")
+            d.wait(lambda: "Checking with OpenAI… No audio sent." in labels())
+            d.click("Save audio")
+            self.assertIn("Cancel", labels())
+            hold.unlink()
+            d.wait(lambda: "Key accepted for live translation." in labels())
+            d.click("Save audio")
+            self.assertIn("Key accepted for live translation.", labels())
+            self.assertIn({"args": ["key", "check", "openai-live", "translate", "auto", "en"]}, d.calls())
+            d.click("mode")
+            d.keys("Down", "Return")
+            d.wait(lambda: "API key saved in the keyring" in labels())
+            (d.work / "fail").write_text("bad-key")
+            d.click("Check key")
+            d.wait(lambda: "Key rejected. Replace it and try again." in labels())
+            d.click("Replace key")
+            d.click("Cancel")
+            self.assertIn("API key saved in the keyring", labels())
+            (d.work / "fail").unlink()
+            d.click("Check key")
+            d.wait(lambda: "Key accepted for live transcription." in labels())
+            d.click("engine")
+            d.keys("Down", "Return")
+            d.click("Check key")
+            d.wait(lambda: "Key accepted. OpenAI listed the models for this mode." in labels())
+            self.assertIn({"args": ["key", "check", "openai-phrases", "transcribe", "auto", "en"]}, d.calls())
+            self.assertFalse(d.state()["busy"])
+            self.assertNotIn({"args": ["engine"]}, d.calls())
+            self.assertNotIn("test-only", str(d.calls()) + d.log.read_text())
+
+    def test_cancel_key_check_when_setup_changes(self):
+        with display("empty") as d:
+            d.keys("comma", ctrl=True)
+            d.click("Setup")
+            hold = d.work / "hold"
+            hold.touch()
+            for action in ("Cancel", "target", "Replace key", "Back to captions"):
+                d.click("Check key")
+                d.wait(lambda: "Checking with OpenAI… No audio sent." in d.probe("labels"))
+                d.click(action)
+                if action == "target":
+                    d.keys("Down", "Return")
+                elif action == "Replace key":
+                    d.click("Cancel")
+                elif action == "Back to captions":
+                    d.keys("comma", ctrl=True)
+                    d.click("Setup")
+                d.wait(lambda: "API key saved in the keyring" in d.probe("labels"))
+            hold.unlink()
+            self.assertFalse(d.state()["problem"])
+            self.assertNotIn({"args": ["engine"]}, d.calls())
+
     def test_key_and_configuration(self):
         with display("first", "940x600", theme="catppuccin-latte") as d:
             self.assertTrue(d.state()["setup"])
@@ -951,6 +1027,9 @@ class Window(unittest.TestCase):
             d.click("Paste your OpenAI API key")
             d.keys(text="test-only")
             d.keys("Return")
+            d.wait(lambda: "Check key" in d.probe("labels"))
+            self.assertFalse(d.state()["busy"])
+            d.keys("space", ctrl=True)
             d.until(lambda s: s["phase"] == "listening")
             self.assertTrue((d.work / "saved").exists())
             self.assertNotIn("test-only", str(d.calls()) + d.log.read_text())

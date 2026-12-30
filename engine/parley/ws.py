@@ -243,19 +243,23 @@ class SessionLimit:
         self.expired.cancel()
 
 
-async def stream(url, headers, setup, send, receive, *, out, seconds, drain=6.5, require_end=True):
-    """Run one session. Only an explicit provider end, or a sender with no
-    outstanding work, can finish a session that requires acknowledgement.
-    """
-    limit = SessionLimit(out, seconds)
+async def events(socket):
+    async for raw in socket:
+        event = json.loads(raw)
+        if not isinstance(event, dict):
+            raise ValueError
+        if "error" in event:
+            raise http.api_error(400, event["error"])
+        yield event
+
+
+async def stream(url, headers, setup, accepted, send=None, receive=None, *,
+                 out=None, seconds=None, drain=6.5, require_end=True):
+    """With no sender, verify setup and disconnect before audio can start."""
+    limit = SessionLimit(out, seconds) if send else None
 
     async def listen():
-        async for raw in socket:
-            event = json.loads(raw)
-            if not isinstance(event, dict):
-                raise ValueError
-            if "error" in event:
-                raise http.api_error(400, event["error"])
+        async for event in events(socket):
             if receive(event, limit):
                 return
         # A clean WebSocket close during goAway can still truncate the drain.
@@ -267,7 +271,18 @@ async def stream(url, headers, setup, send, receive, *, out, seconds, drain=6.5,
     socket = None
     try:
         socket = await connect(url, headers)
-        await socket.send_json(setup)
+        async with asyncio.timeout(6):
+            await socket.send_json(setup)
+            async for event in events(socket):
+                if receive:
+                    receive(event, limit)
+                if accepted(event):
+                    break
+            else:
+                raise EngineError("network", "Stream ended before setup")
+        if not send:
+            return "accepted"
+        out.ready()
         reader = asyncio.create_task(listen())
         sender = asyncio.create_task(send(socket))
         tasks = [reader, sender]
@@ -296,7 +311,8 @@ async def stream(url, headers, setup, send, receive, *, out, seconds, drain=6.5,
     except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
         raise EngineError("engine-refused", "Invalid stream response") from None
     finally:
-        limit.close()
+        if limit:
+            limit.close()
         if tasks:
             sender.cancel()
         try:

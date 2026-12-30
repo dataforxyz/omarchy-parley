@@ -123,9 +123,9 @@ if args[0] == "settings":
                 settings[k] = v
         data.write_text(json.dumps(settings))
     emit(settings)
-elif args[0] == "test-audio":
-    for i in range(10):
-        if args[1] != "speakers":
+elif args[0] == "test-audio" or args[:2] == ["key", "check"]:
+    for i in range(1 if args[0] == "key" else 10):
+        if args[0] == "test-audio" and args[1] != "speakers":
             emit(dict(type="progress", level=.04 * (i + 1)))
         time.sleep(.04)
         while (home / "hold").exists():
@@ -133,7 +133,9 @@ elif args[0] == "test-audio":
     if (home / "fail").exists():
         emit(dict(type="error", code=(home / "fail").read_text()))
         sys.exit(1)
-    if (home / "silent").exists():
+    if args[0] == "key":
+        emit(dict(type="done", result="models" if args[2] == "openai-phrases" else "accepted"))
+    elif (home / "silent").exists():
         emit(dict(type="done", result="quiet"))
     elif args[1] == "speakers" or "--playback" in args:
         emit(dict(type="progress", playing=True))

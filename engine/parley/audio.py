@@ -1,36 +1,15 @@
 """Capture a current PulseAudio source and gate the stream on long silence."""
-import os
-import sys
-import time
-
-
-def _exec_child():
-    # Install the Linux parent-death signal in a fresh interpreter. Running
-    # Python in Popen's preexec_fn is unsafe with threads (e.g. a DNS lookup).
-    import ctypes
-    import signal
-
-    pr_set_pdeathsig = 1
-    if ctypes.CDLL(None).prctl(pr_set_pdeathsig, signal.SIGKILL, 0, 0, 0):
-        raise SystemExit(1)
-    if os.getppid() != int(sys.argv[1]):  # parent died before prctl
-        raise SystemExit(1)
-    if sys.argv[2] == "pactl":
-        os.environ["LC_ALL"] = "C"
-    os.execvp(sys.argv[2], sys.argv[2:])
-
-
-if __name__ == "__main__":
-    _exec_child()
-
 import asyncio
 import math
+import os
+import time
 from array import array
 from collections import deque
-from contextlib import asynccontextmanager, suppress
+from contextlib import suppress
 from operator import mul
 
 from . import clock
+from .child import child
 from .engines.base import Chunk
 from .vad import rms
 
@@ -43,26 +22,8 @@ _TAPS = 16
 _SILENCE = 32
 
 
-@asynccontextmanager
-async def _child(program, *args):
-    playback = program == "paplay"
-    pipe, null = asyncio.subprocess.PIPE, asyncio.subprocess.DEVNULL
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-IBS", __file__, str(os.getpid()), program, *args,
-        stdin=pipe if playback else null, stdout=null if playback else pipe, stderr=null)
-    try:
-        yield proc
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-        if playback:
-            await proc.wait()
-        else:
-            await proc.communicate()
-
-
 async def pactl(*args):
-    async with _child("pactl", *args) as proc, asyncio.timeout(2):
+    async with child("pactl", *args) as proc, asyncio.timeout(2):
         data, _ = await proc.communicate()
     if proc.returncode:
         raise OSError("device query failed")
@@ -80,7 +41,7 @@ async def _watch(changed):
     # Server changes include a new default. A periodic check in capture also
     # covers the brief window before pactl has subscribed.
     try:
-        async with _child("pactl", "subscribe") as proc:
+        async with child("pactl", "subscribe") as proc:
             async for line in proc.stdout:
                 if b" on server " in line:
                     changed.set()
@@ -92,11 +53,13 @@ async def _watch(changed):
 
 
 def stream(name, rate=RATE, *, playback=False):
-    return _child(
+    return child(
         "paplay" if playback else "parec", f"--device={name}", "--raw", "--format=s16le", f"--rate={rate}",
         "--channels=1", "--latency-msec=50", "--client-name=Parley",
         # A vanished monitor must never fall back to the microphone.
         "--property=node.dont-fallback=true", "--property=node.dont-reconnect=true",
+        stdin=asyncio.subprocess.PIPE if playback else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL if playback else asyncio.subprocess.PIPE,
     )
 
 

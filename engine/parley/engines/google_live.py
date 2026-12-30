@@ -1,5 +1,4 @@
 """Gemini Live translation and verbatim transcription over BidiGenerateContent."""
-import asyncio
 import base64
 
 from .. import http, ws
@@ -41,11 +40,10 @@ class GoogleLive:
     def available(self):
         return None
 
-    async def run(self, config, audio, out):
+    def session(self, config):
         # As in google-genai's Python Live client, keep the key out of the URI.
         headers = {"x-goog-api-key": http.credentials(config)}
-        translate = config.mode == "translate"
-        if translate:
+        if config.mode == "translate":
             if config.target not in TARGETS:
                 raise EngineError("unsupported-language", fatal=True)
             setup = {
@@ -65,11 +63,16 @@ class GoogleLive:
                     "languageCodes": [] if config.source == "auto" else [config.source],
                 },
             }
-        ready = asyncio.Event()
+        return (http.endpoint("google", PATH, websocket=True), headers, {"setup": setup},
+                lambda e: isinstance(e.get("setupComplete"), dict))
+
+    async def check(self, config):
+        return await ws.stream(*self.session(config))
+
+    async def run(self, config, audio, out):
+        translate = config.mode == "translate"
 
         async def send(socket):
-            async with asyncio.timeout(6):
-                await ready.wait()
             async for chunk in audio:
                 await socket.send_json({"realtimeInput": {"audio": {
                     "data": base64.b64encode(chunk).decode(), "mimeType": "audio/pcm;rate=16000",
@@ -82,9 +85,6 @@ class GoogleLive:
 
         def receive(event, limit):
             nonlocal turn, interim
-            if "setupComplete" in event and not ready.is_set():
-                out.ready()
-                ready.set()
             if "goAway" in event:
                 left = event["goAway"].get("timeLeft", "10s")
                 limit.shorten(float(left.removesuffix("s")), notice=True)
@@ -110,8 +110,7 @@ class GoogleLive:
 
         # Transcripts can follow turnComplete. Google documents a five-second
         # drain after audioStreamEnd, with no session.closed acknowledgement.
-        await ws.stream(http.endpoint("google", PATH, websocket=True), headers,
-                        {"setup": setup}, send, receive, out=out,
+        await ws.stream(*self.session(config), send, receive, out=out,
                         seconds=3600 if translate else 600, drain=5, require_end=False)
         if interim:
             raise EngineError("network", "Final transcription missing")

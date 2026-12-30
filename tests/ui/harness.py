@@ -45,7 +45,7 @@ class Display:
     def __init__(self, work, scene, size, scale, theme, language):
         self.work = work
         self.scene = scene
-        self.host = scene in ("host", "host-recording")
+        self.host = scene in ("host", "host-recording", "host-idle")
         self.processes = []
         self.log = work / "render.log"
         self.config = work / "shell"
@@ -194,6 +194,13 @@ class Display:
         self.device = virtual_pointer(self.work / self.env["WAYLAND_DISPLAY"])
         self.spawn("wtype", "-s", "300000")
         self.shell = self.spawn("quickshell", "--no-color", "-p", str(self.config))
+        if self.scene == "host-idle":
+            def widget():
+                bar = self.ipc("shell", "debugBarGeometry", check=False)
+                return PLUGIN in bar and any(item["id"] == PLUGIN and item["itemVisible"] and item["itemWidth"]
+                                             for item in json.loads(bar))
+            self.wait(widget)
+            return
         if self.host:
             self.wait(lambda: self.ipc("shell", "summon", PLUGIN, '{"action":"start"}', check=False) == "ok")
             self.wait(lambda: any(row.get("ready") for row in self.calls()))

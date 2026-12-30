@@ -2,7 +2,14 @@
 import importlib
 import pkgutil
 
-from .base import Engine
+from .base import Engine, EngineError
+
+
+def validate(info, mode, source, target):
+    if (mode not in info.modes or
+            (mode in info.source_modes and source not in info.sources) or
+            (mode == "translate" and target not in info.targets)):
+        raise EngineError("unsupported-language")
 
 
 def load() -> dict[str, Engine]:

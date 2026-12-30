@@ -1,6 +1,9 @@
 """No key material in argv, exceptions, configuration or status results."""
 import asyncio
 import re
+from asyncio.subprocess import PIPE
+
+from .child import child
 
 _TIMEOUT = 4
 
@@ -13,16 +16,8 @@ async def _run(action: str, provider: str, secret: bytes = b"") -> tuple[str, st
         command += ["--label", f"Parley ({provider})"]
     command += ["service", "parley", "account", provider]
     try:
-        process = await asyncio.create_subprocess_exec(
-            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE)
-        try:
-            async with asyncio.timeout(_TIMEOUT):
-                out, err = await process.communicate(secret)
-        finally:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
+        async with child(*command, stdin=PIPE, stderr=PIPE) as process, asyncio.timeout(_TIMEOUT):
+            out, err = await process.communicate(secret)
         if process.returncode:
             if process.returncode == 1 and not err and action in ("lookup", "clear"):
                 return "missing", None

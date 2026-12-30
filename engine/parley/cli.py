@@ -9,6 +9,7 @@ import termios
 from dataclasses import asdict
 
 from . import agent, audio_test, core, engines, keys, localsetup, paths, sessions, settings, speakers
+from .engines.base import EngineConfig, EngineError
 
 
 class Parser(argparse.ArgumentParser):
@@ -155,6 +156,30 @@ def _key(args):
     return int(status == "unavailable")
 
 
+def _check_key(args):
+    engine = engines.load().get(args.engine)
+    if not engine or not engine.info.provider or not hasattr(engine, "check"):
+        return 2
+
+    async def check():
+        engines.validate(engine.info, args.mode, args.source, args.target)
+        status, key = await keys.lookup(engine.info.provider)
+        if not key:
+            raise EngineError("keyring" if status == "unavailable" else "no-key")
+        config = EngineConfig(args.mode, args.source, args.target, "them", key)
+        async with asyncio.timeout(10):
+            return await engine.check(config)
+
+    try:
+        result = asyncio.run(check())
+    except (EngineError, TimeoutError) as error:
+        code = error.code if isinstance(error, EngineError) else "network"
+        print(json.dumps({"type": "error", "code": code}) if args.json else code)
+        return 1
+    print(json.dumps({"type": "done", "result": result}) if args.json else result)
+    return 0
+
+
 def _sessions(args):
     if args.action == "delete":
         for session_id in args.ids:
@@ -235,6 +260,9 @@ def main():
     for action, summary in [("status", "check whether a key is set"), ("clear", "remove a key"),
                             ("set", "read a key from hidden terminal input or one line of stdin")]:
         add(action, _key, summary, key).add_argument("provider", help="openai or google")
+    check = add("check", _check_key, "check the saved key with the selected cloud engine without audio", key)
+    for name in ("engine", "mode", "source", "target"):
+        check.add_argument(name)
     saved = add("sessions", _sessions, "find and manage saved transcripts").add_subparsers(dest="action")
     add("list", _sessions, "list saved sessions", saved)
     add("search", _sessions, "search transcripts, using - to read privately from stdin", saved).add_argument("text")

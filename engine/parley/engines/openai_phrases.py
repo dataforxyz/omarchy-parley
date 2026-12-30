@@ -8,6 +8,9 @@ from .. import http
 from .base import EngineError, EngineInfo
 from .openai_live import LANGUAGES
 
+TRANSCRIPTION_MODEL = "gpt-transcribe"
+TRANSLATION_MODEL = "gpt-6-luna"
+
 
 def wav_file(pcm, rate):
     buf = io.BytesIO()
@@ -20,7 +23,7 @@ def wav_file(pcm, rate):
 async def translate(headers, source, target, timeout):
     # The target is allowlisted. Speech is never interpolated into instructions.
     response = await http.post(http.endpoint("openai", "/v1/chat/completions"), headers, {
-        "model": "gpt-6-luna", "reasoning_effort": "none", "store": False,
+        "model": TRANSLATION_MODEL, "reasoning_effort": "none", "store": False,
         "max_completion_tokens": 512,
         "messages": [
             {"role": "developer", "content": (
@@ -44,7 +47,7 @@ async def process(config, headers, phrase, rate, out, hint):
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 6.5
     try:
-        fields = {"model": "gpt-transcribe"}
+        fields = {"model": TRANSCRIPTION_MODEL}
         if hint:
             fields["languages[]"] = hint
         result = await http.post(http.endpoint("openai", "/v1/audio/transcriptions"),
@@ -78,6 +81,17 @@ class OpenAIPhrases:
 
     def available(self):
         return None
+
+    async def check(self, config):
+        headers = {"Authorization": f"Bearer {http.credentials(config)}"}
+        models = [TRANSCRIPTION_MODEL]
+        if config.mode == "translate":
+            models.append(TRANSLATION_MODEL)
+        for model in models:
+            result = await http.get(http.endpoint("openai", "/v1/models/" + model), headers)
+            if result.get("id") != model:
+                raise EngineError("engine-refused")
+        return "models"
 
     async def run(self, config, audio, out):
         from ..vad import phrases

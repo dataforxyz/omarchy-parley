@@ -505,11 +505,7 @@ class Session:
                 if key is None:
                     raise EngineError("no-key", "Keyring unavailable or locked"
                                       if status == "unavailable" else "")
-        info = engine.info
-        if (config["mode"] not in info.modes or
-                (config["mode"] in info.source_modes and config["source"] not in info.sources) or
-                (config["mode"] == "translate" and config["target"] not in info.targets)):
-            raise EngineError("unsupported-language")
+        engines.validate(engine.info, config["mode"], config["source"], config["target"])
         return engine, key
 
     async def apply(self, config):

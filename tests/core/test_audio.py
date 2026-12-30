@@ -131,7 +131,7 @@ class CaptureClock(unittest.IsolatedAsyncioTestCase):
             output.append((block.t, time))
             time += sum(s for n, kind, s in events if n == len(output) and kind == "stall")
 
-        with patch.object(audio, "_child", child), \
+        with patch.object(audio, "stream", child), \
                 patch.object(audio.clock, "now", lambda: time), \
                 patch.object(audio.clock, "slept", lambda: slept), \
                 patch.object(audio, "time", types.SimpleNamespace(monotonic=lambda: time - slept)):

@@ -102,6 +102,7 @@ Every read command in `bin/parley` takes `--json`. Exit codes are 0 for success,
 | `settings [get [KEY] / set KEY=VALUE…]` | read or update preferences |
 | `engines` | every engine's info, languages, key status, cost |
 | `key status/set/clear PROVIDER` | keyring under `service=parley account=<provider>`. `set` reads stdin only |
+| `key check ENGINE MODE SOURCE TARGET` | check the saved key for a cloud engine and language selection without capturing or sending audio |
 | `sessions [list/show ID/search TEXT/delete ID…]` | `search -` reads the text from stdin |
 | `setup {local,speakers} [--status / --remove]` | check, download or remove optional models. Changes require confirmation unless you pass `--yes` |
 | `tail [--seconds N / --lines N]` | latest transcript, including current partials when live |
@@ -124,7 +125,8 @@ With `--json`, one line per event reports `type=progress` with a normalized RMS 
 - `seg` and `pair` are increasing integers. `start` and `end` are Unix seconds, in events and in `Phrase`; engines pass a phrase's times through unchanged.
 - `status`: settings in use are under `settings`, `path` is the session directory (null before the first words), `partials` is a list of `partial` events.
 - `parley engines --json`: a list of objects with every `EngineInfo` field under its Python name, plus `available` (null or an error code) and `key` (`set`, `missing`, `unavailable`, or null when no key is needed).
-- `parley key … --json`: `{"provider":…,"key":…}`, never the key itself.
+- `parley key status/set/clear … --json` returns `{"provider":…,"key":…}`, never the key itself.
+- `parley key check … --json` returns `{"type":"done","result":"accepted"}` for a Live session acknowledgement or `{"type":"done","result":"models"}` for Phrases model visibility. Failures return `{"type":"error","code":…}` with a local error code. The check creates no caption session or files.
 - `parley settings get/set --json`: the whole settings object, or the value for `get KEY`.
 - `parley sessions list/search --json`: a list of `{id, t, live, engine, mode, source, target, mic, preview, seconds, duration, cost}`. Older sessions have no `duration`; readers fall back to `seconds`. `show --json`: a list of events.
 - `parley setup local --status --json`: `{"ready":bool,"bytes":<total download>,"runtime":<path>,"models":<path>}`.
@@ -141,6 +143,7 @@ With `--json`, one line per event reports `type=progress` with a normalized RMS 
 - `out.handover()` is for a connection that must end soon, such as at a provider's session limit.
 - A raised `EngineError` while draining, or a drain cut off by the deadline, gives a `missed` warning and `complete: false`.
 - An engine may define `async def aclose()`. The core awaits it once, for at most 3 s, after all its `run()` calls have ended: at session exit and when switching to another engine. A later `run()` must still work. Engines must also clean up by themselves if the process is killed.
+- Cloud engines implement `async def check(config)`. Live checks share the session setup used for captions and disconnect on acknowledgement. Phrases retrieves the model details needed by the selected mode. Neither sends audio or text for processing.
 - `vad.phrases(audio, rate, max_seconds=7.0, min_silence=0.45, short_silence=None)` yields `Phrase(pcm, start, end)`. Local waits for a longer pause after less than two seconds of speech.
 - `ws.py` provides an asyncio WebSocket client with TLS verification, `connect(url, headers)`, `send(str)`, async iteration over text, `close()` and `HandshakeError(status, body)`. `http.py` provides `async def post(...)` with time and size limits.
 - Test servers can override the API base with `PARLEY_OPENAI_BASE` or `PARLEY_GOOGLE_BASE` on loopback only.
