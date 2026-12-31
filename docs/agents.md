@@ -9,8 +9,11 @@ copies instructions. Use a fresh prompt for each call and after toggling Insight
   only when you ask. Try “What did they just ask?” or “How do I say we can
   deliver by Friday?” Check the age of the last words after a long pause.
 - **Insights** asks for occasional tips about discrepancies, commitments and
-  deadlines. Turn it on before copying. The assistant needs a line monitor or
-  regular polling. A background job that only reports when it exits is too late.
+  deadlines. Turn it on before copying. Start `follow` first. Once it prints
+  the session ID, keep it running and read `tail` for context. Reading in the
+  opposite order can miss words spoken between commands. If the assistant
+  only sees output when a command finishes, have it poll `tail` every few
+  seconds instead of waiting for `follow` to end.
   In-app tips require interactive stdin or the Parley MCP tool. Otherwise the
   prompt asks for tips in chat. Delivery speed depends on the assistant.
 

@@ -460,11 +460,11 @@ def prompt(args):
         text += "Take ID from the first Live or Session header. Use --live ID on every later command. "
     if args.proactive:
         text += (
-            f"Start now. Monitor `{command} follow --insights{session}` line by line without blocking chat. "
-            "Use a line monitor or short tool waits so you see updates before exit. "
+            f"Start `{command} follow --insights{session}` first. It streams only new lines. Use a line monitor or short waits. "
+            f"After its Session header, keep it running and read {tail} for context. Check for gaps before posting. "
+            "If output arrives only on exit or you cannot stream, skip follow and poll tail every few seconds. "
             "Lines arrive in finish order. Sort by start time then segment number. "
-            f"Read {tail} once for context and check it for gaps before posting. If you cannot monitor "
-            "lines, poll it every few seconds. Tell me if you cannot keep watching. Stop if Insights are off.\n"
+            "Keep chat responsive. Tell me if you cannot keep watching. Stop if Insights are off.\n"
             "I authorize proactive tips. Without waiting for a question, immediately flag a material "
             "discrepancy, changed commitment or deadline I could miss. Use final words only. Skip repeats. "
             f"Post a tip (280 characters max) via Parley MCP insight with live={sid or 'ID'} if available. "
