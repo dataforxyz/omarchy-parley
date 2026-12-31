@@ -13,9 +13,10 @@ Popup {
   readonly property point at: anchor ? anchor.mapToItem(desk, 0, 0) : Qt.point(0, 0)
   x: Math.max(6, Math.min(desk.width - width - 6, at.x + (anchor && Commons.I18n.rightToLeft ? anchor.width - width : 0)))
   y: Math.max(6 + desk.popupInset, Math.min(desk.height - height - 6, at.y + (anchor ? anchor.height : 0) + 3))
-  padding: Style.space(8)
+  padding: Style.space(desk.cramped ? 4 : 8)
   preferredWidth: kind === "engine" ? 480 : 328
-  height: Math.min(room, padding * 2 + fieldHeight + Math.min(8, Math.max(1, items.length)) * rowHeight)
+  height: Math.min(room, padding * 2 + fieldHeight + Math.max(rowHeight,
+      kind === "engine" ? list.contentHeight : Math.min(8, items.length) * rowHeight))
   readonly property int fieldHeight: languages ? Style.space(42) : 0
   readonly property int rowHeight: Style.space(kind === "engine" ? 58 : 34)
 
@@ -44,7 +45,7 @@ Popup {
     search.clear()
     open()
     list.currentIndex = Math.max(0, items.findIndex(item => item.id === options[name]))
-    list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+    list.reveal()
     if (languages) search.forceActiveFocus()
     else list.forceActiveFocus()
   }
@@ -85,6 +86,12 @@ Popup {
       anchors.fill: parent
       anchors.topMargin: popup.fieldHeight
       model: popup.items
+      cacheBuffer: 8 * popup.rowHeight
+      function reveal() {
+        positionViewAtIndex(currentIndex, popup.kind === "engine" ? ListView.Beginning : ListView.Contain)
+      }
+      // The summaries can wrap after the delegates have been laid out.
+      onContentHeightChanged: if (popup.kind === "engine") reveal()
       Accessible.name: popup.anchor ? popup.anchor.hint : ""
       Keys.onReturnPressed: popup.pick(currentIndex)
       Keys.onEnterPressed: popup.pick(currentIndex)
@@ -96,7 +103,7 @@ Popup {
         Accessible.selected: modelData.id === popup.options[popup.kind]
         selectable: !modelData.disabled
         onActivated: popup.pick(index)
-        height: popup.rowHeight
+        height: Math.max(popup.rowHeight, details.implicitHeight + Style.space(6))
         radius: Style.cornerRadius
         opacity: selectable ? 1 : 0.55
         RowLayout {
@@ -110,11 +117,14 @@ Popup {
             color: Commons.Color.accent
           }
           Column {
+            id: details
             Layout.fillWidth: true
             Label {
               width: parent.width
               text: row.modelData.name
               Accessible.ignored: true
+              horizontalAlignment: Text.AlignLeft
+              fontSizeMode: Text.HorizontalFit
               font.pixelSize: Style.font.subtitle
             }
             Label {
@@ -124,8 +134,7 @@ Popup {
               Accessible.ignored: true
               opacity: 0.9
               wrapMode: Text.Wrap
-              maximumLineCount: 2
-              font.pixelSize: Style.font.bodySmall
+              font.pixelSize: popup.desk.cramped ? Style.font.caption : Style.font.bodySmall
             }
           }
           Label {

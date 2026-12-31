@@ -246,6 +246,18 @@ class Window(unittest.TestCase):
             d.keys("comma", ctrl=True)
             readable("Ajustar a la ventana")
 
+    def test_compact_engine_menu_shows_the_selection_and_full_prices(self):
+        with display("live", "420x260", language="es", font_size=22) as d:
+            # Google and Local are the final two engines in the test list.
+            d.event("config", id="2026-06-24_090000", engine="google-live", mode="translate",
+                    source="es-ES", target="en", mic=False)
+            d.click("engine")
+            d.until(lambda s: s.get("viewEnd"))
+            d.wait(lambda: "Local · Whisper Small" in d.probe("labels") and not d.probe("truncated"))
+            self.assertEqual(sum("USD/h" in label for label in d.probe("labels")), 3)
+            d.keys("Up", "Return")
+            d.until(lambda s: s["settings"]["engine"] == "openai-phrases")
+
     def test_compact_captions_with_notices(self):
         def check_room(d):
             d.until(lambda s: len(s["panes"]) == 2 and all(
