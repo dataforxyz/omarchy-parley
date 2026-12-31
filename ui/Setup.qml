@@ -73,7 +73,7 @@ Form {
       }
       Tool {
         iconText: "󰒓"
-        label: setup.desk.cramped || (setup.desk.tiny && setup.service.settings.setupDone) ? "" : setup.tr.t("settings")
+        label: column.width < Style.space(setup.service.settings.setupDone ? 420 : 380) ? "" : setup.tr.t("settings")
         hint: label ? "" : setup.tr.t("settings")
         onClicked: setup.desk.showSettings()
       }
@@ -85,8 +85,8 @@ Form {
       }
       Tool {
         visible: setup.service.settings.setupDone
-        label: setup.desk.cramped ? "" : setup.tr.t("back")
-        iconText: label ? "" : "󰁍"
+        label: setup.desk.tiny ? "" : setup.tr.t("back")
+        iconText: label ? "" : Commons.I18n.rightToLeft ? "󰁔" : "󰁍"
         hint: label ? "" : setup.tr.t("back")
         onClicked: setup.desk.setup = false
       }

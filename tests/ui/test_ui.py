@@ -141,7 +141,7 @@ class Window(unittest.TestCase):
             self.assertTrue(any(b["name"] == "Play my voice back once" and b["checked"] for b in d.tools()))
             d.probe("toggle")
             d.click("Test mic")
-            d.until(lambda s: not s["testing"])
+            d.wait(lambda: "Sound detected." in d.probe("labels"))
             self.assertEqual(["test-audio", "mic"], d.calls()[-1]["args"])
 
     def test_settings_bar_keeps_recording_and_call_state(self):
@@ -221,6 +221,12 @@ class Window(unittest.TestCase):
             d.keys("Down", "Return")
             d.until(lambda s: s["settings"]["mode"] == "transcribe")
             readable("Mitschreiben")
+        with display("empty", "420x620", language="es") as d:
+            d.keys("comma", ctrl=True)
+            d.click("Configurar")
+            readable("Parley", "OpenAI Live", "Traducir")
+            d.click("Ver subtítulos")
+            d.until(lambda s: not s["setup"])
         with display("recording", "420x260", language="es", font_size=22) as d:
             notice = "El audio se envía a OpenAI"
             readable(notice, "Original", "Traducción")
@@ -295,12 +301,13 @@ class Window(unittest.TestCase):
                 self.assertNotIn("Ctrl+Space", message)
             (d.work / "hold").touch()
             d.click("Test mic")
-            d.until(lambda s: s["testing"])
+            d.until(lambda s: s["testing"] and s["level"] > 0)
             d.keys("Tab")  # disabled controls are skipped
             d.keys("Left")
             d.until(lambda s: not s["testing"])
             self.assertNotIn("Test mic", [b["name"] for b in d.tools()])
-            self.assertEqual(["test-audio", "mic"], d.calls()[-1]["args"])
+            self.assertEqual([row["args"][1:] for row in d.calls() if "test-audio" in row.get("args", [])],
+                             [["mic", "--playback"]] * 4 + [["mic"]])
 
     def test_help_end_reaches_the_last_line(self):
         with display("live", "420x260", language="es", font_size=16) as d:
