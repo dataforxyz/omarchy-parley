@@ -64,9 +64,8 @@ class Window(unittest.TestCase):
             self.assertEqual(d.calls(), [])
             d.pointer(1118, 14, "press button2", "release button2")
             d.wait(lambda: {"args": ["engines"]} in d.calls())
-            d.wait(lambda: '"Parley"' in d.run("swaymsg", "-rt", "get_tree"))
             config = d.work / "home/.config/omarchy/shell.json"
-            d.keys("Tab", "Tab", "Tab", "Return")
+            d.toggle_bar_icon()
             d.wait(lambda: json.loads(config.read_text())["bar"]["layout"]["right"][0].get("showIcon") is False)
             self.assertEqual(d.calls(), [{"args": ["settings", "get"]}, {"args": ["engines"]}])
 
@@ -76,7 +75,7 @@ class Window(unittest.TestCase):
             def shown():
                 return json.loads(config.read_text())["bar"]["layout"]["right"][0].get("showIcon", True)
             d.pointer(1118, 14, "press button2", "release button2")
-            d.keys("Tab", "Tab", "Tab", "Return")
+            d.toggle_bar_icon()
             d.wait(lambda: not shown())
             self.assertNotIn({"command": {"cmd": "stop"}}, d.calls())
             d.keys("w", ctrl=True)
@@ -84,8 +83,7 @@ class Window(unittest.TestCase):
             d.pointer(1118, 14, "press button1", "release button1")
             self.assertNotIn('"Parley"', d.run("swaymsg", "-rt", "get_tree"))
             d.ipc("shell", "summon", PLUGIN, '{"action":"settings"}')
-            d.wait(lambda: '"Parley"' in d.run("swaymsg", "-rt", "get_tree"))
-            d.keys("Tab", "Tab", "Tab", "space")
+            d.toggle_bar_icon("space", visit=2)
             d.wait(shown)
             self.assertEqual(1, d.calls().count({"args": ["engine"]}))
 

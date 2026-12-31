@@ -69,7 +69,13 @@ class Display:
             shutil.copy(path, plugin)
         for folder in ["ui", "i18n"]:
             shutil.copytree(ROOT / folder, plugin / folder)
-        if not self.host:
+        if self.host:
+            # The native window can already be mapped when the middle-click
+            # arrives. Observe the popup itself in this disposable copy.
+            workspace = plugin / "ui/Workspace.qml"
+            workspace.write_text(workspace.read_text().replace(
+                "Preferences {", 'Preferences { onOpened: console.log("Parley Settings opened");'))
+        else:
             shutil.copy(HERE / "Scene.qml", self.config / "shell.qml")
             panel = plugin / "Window.qml"
             panel.write_text(panel.read_text().replace("id: panel", "id: panel\n  property alias workspace: body.item"))
@@ -181,6 +187,11 @@ class Display:
         if text is not None:
             seq += ["--", text]
         self.run(*seq)
+
+    def toggle_bar_icon(self, key="Return", visit=1):
+        self.wait(lambda: self.log.read_text().count("Parley Settings opened") == visit)
+        self.wait(lambda: '"Parley"' in self.run("swaymsg", "-rt", "get_tree"))
+        self.keys("Tab", "Tab", "Tab", key)
 
     def calls(self):
         path = self.work / "calls"
