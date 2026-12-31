@@ -30,7 +30,10 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                     async with asyncio.timeout(30), asyncio.TaskGroup() as group:
                         group.create_task(engine.run(config, first_second(), out))
                         await out.handed_over.wait()
+                        # Keep the replay cursor, but force expiry only on the first connection.
+                        server.session_limit = 3600
                         group.create_task(engine.run(config, chunks(269, engine.info.rate), replacement))
+                self.assertFalse(replacement.handed_over.is_set())
                 for side, expected in (("source", SOURCE), ("target", TARGET)):
                     self.assertEqual(out.transcript(side), words(expected, 0, 1))
                     self.assertEqual(out.transcript(side) + replacement.transcript(side), expected)
