@@ -21,6 +21,8 @@ omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 
 Click the gear, press **Ctrl+,** in Parley or middle-click the bar icon. Settings lets you change the text size and pane layout. **Setup** opens the engine, language and recording choices.
 
+To change the menus and help, use **Setup → Region → Language** in Omarchy. Parley follows the desktop language immediately and leaves the spoken and translation languages alone. The interface supports Arabic, English, French, German, Hindi, Italian, Japanese, Korean, Portuguese (Brazil and Portugal), Simplified Chinese and Spanish. Other languages fall back to English.
+
 In **Setup**, choose **Check key** beside your saved API key. For a new key, paste it and choose **Save key** or press **Enter** first. Saving a key never contacts the provider. Neither step starts listening.
 
 - **OpenAI Live** and **Google Live** ask the provider to accept the selected mode and languages, then disconnect before sending audio.

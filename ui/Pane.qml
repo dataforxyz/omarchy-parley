@@ -328,6 +328,8 @@ Item {
     visible: !pane.stream.count && height >= font.pixelSize
     text: {
       if (pane.archive) return pane.tr.t("emptyArchive")
+      if (!pane.service.busy && pane.narrow && height < 3 * font.pixelSize)
+        return pane.both && !pane.original ? pane.language : "Ctrl+Space"
       const phase = pane.service.phase
       if (pane.both && !pane.original) return pane.tr.t(phase === "listening" ? "waitingTranslation" : "emptyTarget")
       if (pane.service.starting || phase === "starting") return pane.tr.t("startingAudio")

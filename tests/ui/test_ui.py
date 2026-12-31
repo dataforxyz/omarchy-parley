@@ -12,18 +12,21 @@ from harness import display, ROOT, PLUGIN, OMARCHY
 
 class Plugin(unittest.TestCase):
     def test_catalogs(self):
-        catalogs = [json.loads((ROOT / "i18n" / f"{locale}.json").read_text()) for locale in ("en", "es")]
-        self.assertEqual(catalogs[0].keys(), catalogs[1].keys())
-        for key, value in catalogs[0].items():
-            self.assertTrue(catalogs[1][key])
-            self.assertCountEqual(re.findall(r"%\d", value), re.findall(r"%\d", catalogs[1][key]))
+        catalogs = {p.stem: json.loads(p.read_text()) for p in (ROOT / "i18n").glob("*.json")}
+        english = catalogs.pop("en")
+        for locale, texts in catalogs.items():
+            with self.subTest(locale=locale):
+                self.assertEqual(english.keys(), texts.keys())
+                for key, value in english.items():
+                    self.assertTrue(texts[key].strip(), key)
+                    self.assertCountEqual(re.findall(r"%\d+", value), re.findall(r"%\d+", texts[key]), key)
         for code in ("no-key bad-key no-credit rate-limited network no-audio-device engine-refused translation-refused "
                      "translation-access not-set-up unsupported-language already-running internal audio-not-saved transcript-not-saved").split():
-            self.assertIn("error." + code, catalogs[0])
-        self.assertIn("overloaded", catalogs[0])
+            self.assertIn("error." + code, english)
+        self.assertIn("overloaded", english)
         for path in [*ROOT.glob("*.qml"), *(ROOT / "ui").glob("*.qml")]:
             for key in re.findall(r'\.t\("([^"]+)"[),]', path.read_text()):
-                self.assertIn(key, catalogs[0], path)
+                self.assertIn(key, english, path)
 
     def test_shared_text_sinks(self):
         qml = [*ROOT.glob("*.qml"), *(ROOT / "ui").glob("*.qml")]
@@ -208,11 +211,17 @@ class Window(unittest.TestCase):
             self.assertEqual(d.calls().count({"args": ["test-audio", "speakers"]}), 1)
 
     def test_compact_privacy_and_layout_labels(self):
-        with display("recording", "420x260", language="es", font_size=22) as d:
-            def readable(*labels):
-                # The text changes before Qt has sized the newly visible rows.
-                d.wait(lambda: set(labels) <= set(d.probe("labels")) - set(d.probe("truncated")))
+        def readable(*labels):
+            # The text changes before Qt has sized the newly visible rows.
+            d.wait(lambda: set(labels) <= set(d.probe("labels")) - set(d.probe("truncated")))
 
+        with display("empty", "420x260", language="de", font_size=22) as d:
+            readable("OpenAI Live", "Übersetzen", "Ctrl+Space", "Englisch")
+            d.click("mode")
+            d.keys("Down", "Return")
+            d.until(lambda s: s["settings"]["mode"] == "transcribe")
+            readable("Mitschreiben")
+        with display("recording", "420x260", language="es", font_size=22) as d:
             notice = "El audio se envía a OpenAI"
             readable(notice, "Original", "Traducción")
             d.click("Ocultar Original")
@@ -331,6 +340,20 @@ class Window(unittest.TestCase):
             self.assertTrue(any(b["name"] == "Connect an agent" and b["focused"] for b in d.tools()))
             self.assertIn("Audio goes to OpenAI", d.probe("labels"))
 
+    def test_display_language_follows_omarchy_without_changing_the_call(self):
+        with display("live", language="pt") as d:
+            language = d.work / "home/.config/omarchy/language"
+            before = d.state()["settings"]
+            for code in "pt pt-BR es-MX fr de it zh-CN ja ko hi ar da".split():
+                with self.subTest(language=code):
+                    locale = {"es-MX": "es", "da": "en"}.get(code, code)
+                    texts = json.loads((ROOT / "i18n" / f"{locale}.json").read_text())
+                    language.write_text(code)
+                    d.wait(lambda: any(b["name"] == texts["settings"] for b in d.tools()))
+                    state = d.until(lambda s: s["panes"][-1]["language"] == texts["lang.en"])
+                    self.assertEqual(state["settings"], before)
+                    self.assertEqual(state["phase"], "listening")
+
     def test_mirrored_settings_and_help(self):
         with display("empty", "420x260", language="ar") as d:
             def switch_left(first, second, close):
@@ -341,10 +364,10 @@ class Window(unittest.TestCase):
                 d.keys("Left")
 
             d.keys("comma", ctrl=True)
-            switch_left("Settings", "Test audio", "Close settings")
-            d.wait(lambda: any(b["name"] == "Test mic" for b in d.tools()))
+            switch_left("الإعدادات", "اختبار الصوت", "إغلاق الإعدادات")
+            d.wait(lambda: any(b["name"] == "اختبار الميكروفون" for b in d.tools()))
             d.keys("F1")
-            switch_left("Quick guide", "Shortcuts", "Close help")
+            switch_left("دليل سريع", "الاختصارات", "إغلاق المساعدة")
             d.wait(lambda: "Ctrl+Space" in d.probe("labels"))
 
     def test_close_through_popup(self):
@@ -527,7 +550,9 @@ class Window(unittest.TestCase):
             self.assertFalse(d.state()["settings"]["saveAudio"])
             d.click("Settings")
             d.click("Setup")
-            self.assertIn("consent", " ".join(d.probe("labels")))
+            consent = d.wait(lambda: next((b["description"] for b in d.tools() if b["name"] == "Save audio"), None))
+            self.assertIn("consent", consent)
+            self.assertIn(consent, d.probe("labels"))
             d.click("Include my microphone as a separate track")
             self.assertIn("About $4.08 USD/hour with mic", " ".join(d.probe("labels")))
             d.click("Stop including my microphone")

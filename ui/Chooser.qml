@@ -19,7 +19,7 @@ Tool {
   hint: desk.tr.t("choose." + kind).arg(label)
   Layout.fillWidth: true
   Layout.minimumWidth: 0
-  Layout.preferredWidth: Style.space(kind === "engine" ? 170 : kind === "mode" ? 114 : desk.tiny ? 80 : 120)
+  Layout.preferredWidth: compact ? -1 : Style.space(kind === "engine" ? 170 : kind === "mode" ? 114 : desk.tiny ? 80 : 120)
   bordered: (desk.setup || compact) && !automatic
   fontSize: compact ? Style.font.bodySmall : Style.font.body
   horizontalPadding: Style.space(compact ? 4 : desk.tiny ? 17 : 22)

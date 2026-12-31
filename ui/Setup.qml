@@ -66,6 +66,7 @@ Form {
       }
       Label {
         text: "Parley"
+        horizontalAlignment: Text.AlignLeft
         font.bold: true
         font.pixelSize: setup.shortForm ? Style.font.heading : Style.font.display
         Layout.fillWidth: true
@@ -171,9 +172,12 @@ Form {
       missing: setup.missing
     }
     ChoicePair { desk: setup.desk; languages: true }
-    RowLayout {
+    GridLayout {
+      columns: setup.desk.cramped ? 2 : 3
       CheckTool {
+        Layout.fillWidth: setup.desk.cramped
         label: setup.tr.t("saveAudio")
+        Accessible.description: setup.tr.t("consent")
         selected: setup.service.settings.saveAudio
         onClicked: setup.service.change({saveAudio: !setup.service.settings.saveAudio})
       }
@@ -183,6 +187,7 @@ Form {
         onToggled: setup.service.change({saveAudio: !checked})
       }
       Paragraph {
+        Layout.columnSpan: setup.desk.cramped ? 2 : 1
         text: setup.tr.t("consent")
         font.pixelSize: Style.font.bodySmall
         opacity: 0.86
