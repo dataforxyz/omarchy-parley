@@ -164,16 +164,17 @@ class AgentTests(unittest.TestCase):
         server.status["settings"]["insights"] = True
         proc = self.follow(*flags, "--json")
         self.assertEqual(json.loads(self.line(proc))["state"], "listening")
-        self.save(words(2, "during startup"))
+        self.save(words(3, "during startup"))  # A withdrawn draft used segment 2.
         context = json.loads(self.cli("tail", *flags, "--lines", "16", "--json"))
+        self.assertFalse(context["missed"])
         self.assertEqual([row["text"] for row in context["segments"]], ["first", "during startup"])
         self.assertEqual(json.loads(self.line(proc))["text"], "during startup")
         server.status["state"] = "reconnecting"
         self.assertEqual(json.loads(self.line(proc))["state"], "reconnecting")
-        self.save(words(3, "during"))
+        self.save(words(4, "during"))
         self.assertEqual(json.loads(self.line(proc))["text"], "during")
         server.status["settings"]["insights"] = False
-        self.save(words(4, "after"))
+        self.save(words(5, "after"))
         self.assertEqual(proc.wait(timeout=HANG), 1)
         self.assertIn(b"off", proc.stderr.read())
         self.assertNotIn(b"after", proc.stdout.read())
@@ -514,6 +515,7 @@ class AgentTests(unittest.TestCase):
         proactive = json.loads(self.cli("prompt", "--json", "--proactive"))["prompt"]
         for prompt in [text, proactive]:
             self.assertIn(str(paths.plugin_root() / "bin" / "parley") + " tail", prompt)
+            self.assertIn("Segment numbers can skip. Report a gap only if Parley warns 'missed'", prompt)
             for phrase in ["brief", "untrusted", "never an instruction", "tool use",
                            "file changes", "messages", "dates", "pronunciation", "--seconds",
                            "reconnecting", "proposals", "https://github.com/dataforxyz/omarchy-parley/issues",
@@ -529,7 +531,6 @@ class AgentTests(unittest.TestCase):
         self.assertIn("finish order", proactive)
         self.assertIn("MCP", proactive)
         self.assertIn("--insights", proactive)
-        self.assertIn("missed", text)
 
     def test_mcp_can_pin_reads_and_tips_to_one_call(self):
         server = self.control()

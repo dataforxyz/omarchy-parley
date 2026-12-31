@@ -70,7 +70,8 @@ initial caption state and observed changes as `type: "state"`. A reconnect can
 delay words. Translations may arrive after a reply or combine multiple originals.
 `prompt --json` returns an object with `prompt`.
 
-Flag possible gaps when `tail` reports `missed: true` or `follow` emits
+Segment numbers can skip when an engine withdraws a draft. Report a
+possible gap only when `tail` reports `missed: true` or `follow` emits
 `type: "warning"` with `code: "missed"`. The engine can report missed speech,
 overload or an incomplete ending. Never assume what was said during a gap.
 
