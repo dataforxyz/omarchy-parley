@@ -21,7 +21,7 @@ TabbedPopup {
     Layout.fillHeight: true
     Layout.preferredHeight: contentHeight
     Layout.minimumHeight: 0
-    cacheBuffer: count * Style.space(256)  // Measure the short guide's wrapped rows before End.
+    cacheBuffer: model.length * Style.space(256)  // Measure the short guide's wrapped rows before End.
     spacing: Style.space(help.secondTab ? 8 : 14)
     Keys.forwardTo: [help.tabs]
     Keys.onPressed: event => {

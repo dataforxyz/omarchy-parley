@@ -14,8 +14,9 @@ Item {
   readonly property var stream: original ? book.source : book.target
   readonly property var tr: service.strings
   readonly property string title: tr.t(original ? "original" : "translation")
-  readonly property string language: reader.desk.language(!original ? reader.config.target :
-      reader.desk.automatic(reader.config) ? "auto" : reader.config.source)
+  readonly property var languageCode: !original ? reader.config.target :
+      reader.desk.automatic(reader.config) ? "auto" : reader.config.source
+  readonly property string language: reader.desk.language(languageCode)
   readonly property bool speakers: book.labels
   readonly property bool archive: reader.archive
   readonly property bool both: reader.both
@@ -166,10 +167,9 @@ Item {
       color: pane.accent
     }
     Label {
-      text: pane.stream.truncated ? pane.tr.t("recent") : pane.language
-      visible: pane.width >= Style.space(170) || pane.stream.truncated
+      text: pane.stream.truncated ? pane.tr.t("recent") : pane.reader.desk.fitLanguage(pane.languageCode, width, true)
+      Accessible.name: pane.stream.truncated ? text : pane.language
       opacity: 0.9
-      leftPadding: Style.space(4)
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       Layout.preferredWidth: 0

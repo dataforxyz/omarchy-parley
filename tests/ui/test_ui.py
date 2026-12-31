@@ -215,6 +215,14 @@ class Window(unittest.TestCase):
             # The text changes before Qt has sized the newly visible rows.
             d.wait(lambda: set(labels) <= set(d.probe("labels")) - set(d.probe("truncated")))
 
+        with display("live", "420x260", font_size=12) as d:
+            d.keys("i", ctrl=True)
+            d.until(lambda s: s["settings"]["insights"])
+            d.wait(lambda: d.probe("labels").count("EN") == 2)  # toolbar and pane
+            d.event("config", id="2026-06-24_090000", engine="google-live", mode="translate",
+                    source="es-ES", target="pt-BR", mic=False)
+            readable("Original", "Translation", "PT-BR")
+            self.assertEqual(d.state()["panes"][1]["language"], "Brazilian Portuguese")
         with display("empty", "420x260", language="de", font_size=22) as d:
             readable("OpenAI Live", "Übersetzen", "Ctrl+Space", "Englisch")
             d.click("mode")

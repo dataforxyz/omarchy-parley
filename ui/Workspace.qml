@@ -72,9 +72,17 @@ FocusScope {
   function language(code) {
     if (!code) return ""
     if (code === "auto") return tr.t("auto")
-    const locale = Qt.locale(code)
-    const name = locale.nativeLanguageName || code
+    const name = Qt.locale(code).nativeLanguageName || code
     return tr.t("lang." + code, name.charAt(0).toUpperCase() + name.slice(1))
+  }
+  FontMetrics { id: bodyFont; font.family: Style.font.family; font.pixelSize: Style.font.body }
+  function fitLanguage(code, room, optional = false) {
+    // Reading a metric tracks font changes that leave the available width unchanged.
+    if (room < bodyFont.averageCharacterWidth && optional) return ""
+    const name = language(code)
+    if (bodyFont.advanceWidth(name) <= room) return name
+    const abbreviation = code && code !== "auto" ? code.toUpperCase() : name
+    return optional && bodyFont.advanceWidth(abbreviation) > room ? "" : abbreviation
   }
   function automatic(config) {
     const info = service.engineFor(config.engine)
