@@ -125,17 +125,18 @@ class Journals(PrivateHome, unittest.TestCase):
         self.assertIn("Straße", transcript.read_text())
 
     def test_empty_and_id_collision(self):
-        empty = sessions.Journal()
-        empty.record({"type": "session.started"})
-        empty.record({"type": "session.ended"})
-        empty.close()
-        self.assertFalse(paths.sessions_dir().exists())
-        with patch("parley.sessions.time.strftime", return_value="2020-05-13_191919"):
+        with (patch("parley.sessions.time.strftime", return_value="2020-05-13_191919"),
+              patch("parley.sessions.secrets.randbits", side_effect=[1, 2, 2, 3])):
+            empty = sessions.Journal()
+            empty.record({"type": "session.started"})
+            empty.record({"type": "session.ended"})
+            empty.close()
+            self.assertFalse(paths.sessions_dir().exists())
             first = self.create()
             first.close()
             second = self.create(234)
             second.close()
-        self.assertEqual(second.id, first.id + "-2")
+        self.assertEqual([empty.id, first.id, second.id], [f"2020-05-13_191919-{i}" for i in (1, 2, 3)])
         self.assertEqual(sessions.list_sessions()[0]["id"], second.id)
 
     def test_no_symlink_traversal(self):

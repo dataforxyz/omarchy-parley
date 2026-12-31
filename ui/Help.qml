@@ -21,6 +21,7 @@ TabbedPopup {
     Layout.fillHeight: true
     Layout.preferredHeight: contentHeight
     Layout.minimumHeight: 0
+    cacheBuffer: count * Style.space(256)  // Measure the short guide's wrapped rows before End.
     spacing: Style.space(help.secondTab ? 8 : 14)
     Keys.forwardTo: [help.tabs]
     Keys.onPressed: event => {
@@ -35,10 +36,11 @@ TabbedPopup {
       ["← ↑ → ↓ / Enter", "resize"], ["PgUp / PgDn", "scroll"], ["Home / End", "jump"],
       ["Ctrl+A / Ctrl+C", "copy"], ["Esc", "escape"], ["Ctrl+W", "close"]
     ] : [["setup", "guide.engine"], ["startListening", "guide.listen"], ["guide.silence", "guide.audio"],
-         ["history", "guide.save"], ["insights", "guide.agent"]]
+         ["history", "guide.save"], ["support.report", "guide.support"], ["insights", "guide.agent"]]
     delegate: GridLayout {
       required property var modelData
       width: list.width - (list.scrollBar.visible ? list.scrollBar.width : 0)
+      anchors.left: parent ? parent.left : undefined
       columns: help.secondTab && width >= Style.space(330) ? 2 : 1
       rowSpacing: Style.space(3)
       Label {

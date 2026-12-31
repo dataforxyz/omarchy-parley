@@ -38,6 +38,7 @@ Item {
   property bool ended: false
   property string phase: "idle"
   property string problem: ""
+  onProblemChanged: if (!problem && !busy && phase === "error") phase = "idle"
   property string notice: ""
   property string sessionId: ""
   property int elapsed: 0
@@ -53,6 +54,7 @@ Item {
   readonly property bool needsKey: !!engine && !!engine.provider && engine.key !== "set"
   readonly property bool needsSetup: !settings.setupDone || !engine || needsKey || engine.available === "not-set-up"
   readonly property bool setupProblem: ["bad-key", "no-key", "no-credit", "not-set-up", "unsupported-language"].includes(problem)
+  readonly property bool translationProblem: problem === "translation-refused" || problem === "translation-access"
   signal setupRequested()
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -108,7 +110,9 @@ Item {
   }
 
   function connectAgent() {
-    run(settings.insights ? ["prompt", "--proactive"] : ["prompt"], (ok, text) => {
+    const args = ["prompt", "--language", strings.language]
+    if (settings.insights) args.push("--proactive")
+    run(args, (ok, text) => {
       if (ok && text) copy(text, "promptCopied")
       else problem = "prompt"
     }, "", false)
@@ -138,6 +142,7 @@ Item {
 
   function change(values) {
     const next = Data.settings(Object.assign({}, settings, values))
+    if (!busy && translationProblem && (next.engine !== settings.engine || next.mode !== settings.mode)) problem = ""
     const edits = {}, patch = {}
     for (const k of Object.keys(next)) {
       if (next[k] === settings[k] && (!(k in values) || next[k] === saved[k] || pending.some(p => k in p))) continue
@@ -357,7 +362,8 @@ Item {
     case "state":
       if (!stopping && ["starting", "listening", "paused", "reconnecting", "stopping"].includes(e.state)) {
         phase = e.state
-        if (["listening", "paused"].includes(phase) && ["network", "rate-limited", "engine-refused", "no-audio-device"].includes(problem)) problem = ""
+        if (["listening", "paused"].includes(phase) &&
+            (translationProblem || ["network", "rate-limited", "engine-refused", "no-audio-device"].includes(problem))) problem = ""
         if (phase === "reconnecting" && e.code) problem = Data.errorCode(e.code)
       }
       break

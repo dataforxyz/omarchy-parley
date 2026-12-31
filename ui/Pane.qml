@@ -152,7 +152,9 @@ Item {
     anchors.right: parent.right
     anchors.leftMargin: pane.margin
     anchors.rightMargin: Style.space(8)
-    height: Math.min(Style.space(pane.shortPane ? 26 : pane.height < 175 ? 30 : 44), pane.height)
+    // A notice or tip can leave room for only the words.
+    visible: pane.height >= Style.space(26) + 1.5 * pane.size
+    height: visible ? Style.space(pane.shortPane ? 26 : pane.height < 175 ? 30 : 44) : 0
     spacing: Style.spacing.sm
 
     Label {

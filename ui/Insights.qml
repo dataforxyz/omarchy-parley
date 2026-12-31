@@ -45,6 +45,7 @@ Item {
       Label {
         id: line
         width: parent.width - Style.space(10)
+        x: view.scrollBar.mirrored ? view.scrollBar.width : 0
         text: insights.index < insights.count ? insights.book.notes.get(insights.index).words : insights.tr.t("waitingInsight")
         y: Math.max(0, (view.height - implicitHeight) / 2)
         font.pixelSize: Style.font.subtitle

@@ -17,8 +17,8 @@ class Plugin(unittest.TestCase):
         for key, value in catalogs[0].items():
             self.assertTrue(catalogs[1][key])
             self.assertCountEqual(re.findall(r"%\d", value), re.findall(r"%\d", catalogs[1][key]))
-        for code in ("no-key bad-key no-credit rate-limited network no-audio-device engine-refused "
-                     "not-set-up unsupported-language already-running internal audio-not-saved transcript-not-saved").split():
+        for code in ("no-key bad-key no-credit rate-limited network no-audio-device engine-refused translation-refused "
+                     "translation-access not-set-up unsupported-language already-running internal audio-not-saved transcript-not-saved").split():
             self.assertIn("error." + code, catalogs[0])
         self.assertIn("overloaded", catalogs[0])
         for path in [*ROOT.glob("*.qml"), *(ROOT / "ui").glob("*.qml")]:
@@ -223,6 +223,35 @@ class Window(unittest.TestCase):
             d.keys("comma", ctrl=True)
             readable("Ajustar a la ventana")
 
+    def test_compact_captions_with_notices(self):
+        def check_room(d):
+            d.until(lambda s: len(s["panes"]) == 2 and all(
+                p["y"] + p["height"] - p["top"] >= 24 for p in s["panes"]))
+
+        with display("live", "420x260", language="es", font_size=22) as d:
+            d.keys("i", ctrl=True)
+            d.click("Conectar un agente")
+            d.until(lambda s: s["notice"] == "promptCopied" and s["settings"]["insights"])
+            check_room(d)
+        with display("live", "420x260", language="es", font_size=16) as d:
+            d.event("error", code="missed", fatal=False)
+            d.event("error", code="translation-refused", fatal=True)
+            d.event("session.ended", reason="error", saved=True, complete=False)
+            d.wait(lambda: "Falló la traducción" in " ".join(d.probe("labels")))
+            check_room(d)
+            d.click("Cerrar aviso")
+            d.wait(lambda: "Pueden faltar palabras" in " ".join(d.probe("labels")))
+
+    def test_settings_github_links(self):
+        with display("empty") as d:
+            d.keys("comma", ctrl=True)
+            base = "https://github.com/dataforxyz/omarchy-parley"
+            expected = {"GitHub": base, "View issues": base + "/issues", "Report an issue": base + "/issues/new"}
+            d.wait(lambda: "Report an issue" in d.probe("labels"))
+            self.assertEqual({b["label"]: b["description"] for b in d.tools() if b["label"] in expected}, expected)
+            self.assertIn("issues are public", " ".join(d.probe("labels")))
+            self.assertFalse(d.state()["busy"])
+
     def test_audio_check_cancellation(self):
         with display("empty") as d:
             (d.work / "hold").touch()
@@ -263,6 +292,14 @@ class Window(unittest.TestCase):
             d.until(lambda s: not s["testing"])
             self.assertNotIn("Test mic", [b["name"] for b in d.tools()])
             self.assertEqual(["test-audio", "mic"], d.calls()[-1]["args"])
+
+    def test_help_end_reaches_the_last_line(self):
+        with display("live", "420x260", language="es", font_size=16) as d:
+            d.keys("F1")
+            d.wait(lambda: any(b["name"] == "Cerrar ayuda" for b in d.tools()))
+            d.keys("End")
+            d.until(lambda s: s.get("viewEnd"))
+            self.assertNotRegex(d.log.read_text(), r"negative cache|Binding loop")
 
     def test_help_and_escape(self):
         with display("first", "420x260", theme="catppuccin-latte", language="es") as d:
@@ -992,11 +1029,42 @@ class Window(unittest.TestCase):
             d.click("engine")
             d.keys("Down", "Return")
             d.click("Check key")
-            d.wait(lambda: "Key accepted. OpenAI listed the models for this mode." in labels())
+            d.wait(lambda: "Key accepted for model lookup. No phrases tested." in labels())
             self.assertIn({"args": ["key", "check", "openai-phrases", "transcribe", "auto", "en"]}, d.calls())
             self.assertFalse(d.state()["busy"])
             self.assertNotIn({"args": ["engine"]}, d.calls())
             self.assertNotIn("test-only", str(d.calls()) + d.log.read_text())
+
+    def test_phrases_sample_requires_an_explicit_click(self):
+        with display("empty", "980x620") as d:
+            d.probe("settings")
+            d.click("Setup")
+            d.click("engine")
+            d.keys("Down", "Return")
+            d.wait(lambda: "Test translation" in d.probe("labels"))
+            self.assertIn("charge may apply", " ".join(d.probe("labels")))
+            d.click("Check key")
+            d.wait(lambda: "Key accepted for model lookup. No phrases tested." in d.probe("labels"))
+            self.assertNotIn("--test-translation", str(d.calls()))
+            failure = d.work / "fail"
+            failure.write_text("translation-access")
+            d.click("Test translation")
+            d.wait(lambda: any(b["name"] == "OpenAI key permissions" for b in d.tools()))
+            self.assertIn("Set Chat completions to Request.", d.probe("labels"))
+            failure.unlink()
+            d.event("error", code="translation-access", fatal=True)
+            d.click("Test translation")
+            d.wait(lambda: "Test phrase translated. Audio was not tested." in d.probe("labels"))
+            self.assertFalse(d.state()["problem"])
+            self.assertEqual(d.state()["phase"], "idle")
+            self.assertEqual(str(d.calls()).count("--test-translation"), 2)
+            self.assertNotIn({"args": ["engine"]}, d.calls())
+            d.event("error", code="translation-refused", fatal=True)
+            d.click("mode")
+            d.keys("Down", "Return")
+            d.wait(lambda: "Test translation" not in d.probe("labels"))
+            self.assertFalse(d.state()["problem"])
+            self.assertEqual(d.state()["phase"], "idle")
 
     def test_cancel_key_check_when_setup_changes(self):
         with display("empty") as d:
@@ -1052,6 +1120,7 @@ class Window(unittest.TestCase):
             d.click("Connect an agent")
             state = d.until(lambda s: s["notice"] == "promptCopied")
             self.assertIn("Follow along", d.clipboard())
+            self.assertIn({"args": ["prompt", "--language", "en", "--proactive"]}, d.calls())
             commands = [{k: v for k, v in row["command"].items() if k != "request"}
                         for row in d.calls() if "command" in row]
             for key, value in (("source", "fr"), ("mode", "transcribe"), ("mic", True), ("insights", True)):

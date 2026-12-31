@@ -58,6 +58,14 @@ class Cli(PrivateHome, unittest.TestCase):
         result = self.cli(CLI, "key", "set", "example", secret, code=2)
         self.assertNotIn(secret.encode(), result.stdout + result.stderr)
 
+    def test_sample_translation_requires_the_full_flag_and_a_supported_mode(self):
+        self.script("secret-tool", 'touch "$HOME/lookup"')
+        for engine, mode, flag in [("openai-phrases", "translate", "--test"),
+                                   ("openai-phrases", "transcribe", "--test-translation"),
+                                   ("openai-live", "translate", "--test-translation")]:
+            self.cli(CLI, "key", "check", engine, mode, "auto", "en", flag, code=2)
+        self.assertFalse((self.root / "lookup").exists())
+
     def test_missing_locked_and_malformed_keys_fail_locally(self):
         for script, code in (("exit 1", "no-key"), ("echo locked >&2; exit 1", "keyring"),
                              ("echo 'malformed key'", "bad-key")):

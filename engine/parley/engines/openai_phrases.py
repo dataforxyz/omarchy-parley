@@ -22,7 +22,7 @@ def wav_file(pcm, rate):
 
 async def translate(headers, source, target, timeout):
     # The target is allowlisted. Speech is never interpolated into instructions.
-    response = await http.post(http.endpoint("openai", "/v1/chat/completions"), headers, {
+    request = {
         "model": TRANSLATION_MODEL, "reasoning_effort": "none", "store": False,
         "max_completion_tokens": 512,
         "messages": [
@@ -34,11 +34,20 @@ async def translate(headers, source, target, timeout):
             )},
             {"role": "user", "content": source},
         ],
-    }, timeout=timeout)
-    text = response["choices"][0]["message"]["content"].strip()
-    if not text:
-        raise EngineError("engine-refused", "Empty translation")
-    return text
+    }
+    try:
+        response = await http.post(http.endpoint("openai", "/v1/chat/completions"), headers, request, timeout=timeout)
+        text = response["choices"][0]["message"]["content"].strip()
+        if text:
+            return text
+    except EngineError as error:
+        if error.code != "engine-refused":
+            raise
+        code = "translation-access" if isinstance(error, http.AccessDenied) else "translation-refused"
+        raise EngineError(code, fatal=error.fatal) from None
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    raise EngineError("translation-refused")
 
 
 async def process(config, headers, phrase, rate, out, hint):
@@ -92,6 +101,11 @@ class OpenAIPhrases:
             if result.get("id") != model:
                 raise EngineError("engine-refused")
         return "models"
+
+    async def check_translation(self, config):
+        headers = {"Authorization": f"Bearer {http.credentials(config)}"}
+        await translate(headers, "Hola, buenas tardes.", config.target, 6.5)
+        return "translated"
 
     async def run(self, config, audio, out):
         from ..vad import phrases

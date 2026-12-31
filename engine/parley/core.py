@@ -18,7 +18,7 @@ _DRAIN = 8
 _FATAL = {"bad-key", "no-credit", "unsupported-language", "no-key", "not-set-up"}
 _CODES = _FATAL | {"internal", "rate-limited", "network", "no-audio-device",
                    "audio-not-saved", "transcript-not-saved",
-                   "engine-refused", "overloaded", "missed", "already-running"}
+                   "engine-refused", "translation-refused", "translation-access", "overloaded", "missed", "already-running"}
 
 
 def event(kind, **fields):
@@ -272,7 +272,7 @@ class Session:
         self.asked = self.answered = None  # request numbers, so replies can name theirs
         self.started = time.monotonic()
         self.duration = None
-        self.complete = True
+        self.missed_at = None
         self.seconds = 0
         self.cost = None
         self.partials = {}
@@ -381,7 +381,8 @@ class Session:
 
     def warning(self, code, detail=""):
         if code in ("missed", "overloaded"):
-            self.complete = False
+            # The live transcript window can move past a throttled notice.
+            self.missed_at = clock.now()
         now = time.monotonic()
         if code not in self.warnings or now - self.warnings[code] >= 30:
             self.warnings[code] = now
@@ -403,7 +404,7 @@ class Session:
         kind = command.get("cmd")
         if kind == "status":
             return {"ok": True, "id": self.journal.id, "state": self.state, "t": clock.now(),
-                    "saving": not self.storage_error,
+                    "saving": not self.storage_error, "missed_at": self.missed_at,
                     "path": str(self.journal.path) if self.journal.saved else None,
                     "usage": self.usage(), "settings": self.current,
                     "partials": list(self.partials.values())}
@@ -429,6 +430,8 @@ class Session:
             self.current["insights"] = self.desired["insights"]
             self.changed.set()
         elif kind == "insight":
+            if command.get("session", self.journal.id) != self.journal.id:
+                return {"ok": False, "code": "not-running"}
             if not self.current["insights"]:
                 return {"ok": False, "code": "insights-off"}
             text, author = command.get("text"), command.get("from", "Agent")
@@ -594,7 +597,7 @@ class Session:
                 self.journal.discard_empty()
             except OSError:
                 self.error("internal", "Cannot remove the empty session")
-            self.emit("session.ended", reason=self.reason, complete=self.complete,
+            self.emit("session.ended", reason=self.reason, complete=self.missed_at is None,
                       saved=self.journal.saved and not (self.storage_error or self.audio_error),
                       **self.usage())
         return int(self.reason == "error")

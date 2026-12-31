@@ -15,7 +15,7 @@ CLI = str(paths.plugin_root() / "bin/parley")
 
 class KeyCheckTests(unittest.IsolatedAsyncioTestCase):
     async def check(self, handler, engine="openai-live", mode="translate", source="auto",
-                    target="fr", *, result="accepted", error=None):
+                    target="fr", *, result="accepted", error=None, flags=()):
         with tempfile.TemporaryDirectory() as home:
             tool = Path(home) / "secret-tool"
             tool.write_text("""#!/bin/sh
@@ -30,7 +30,7 @@ esac
                 env = dict(HOME=home, PATH=home + os.pathsep + os.defpath,
                            PARLEY_OPENAI_BASE=server.base, PARLEY_GOOGLE_BASE=server.base)
                 run = await asyncio.to_thread(
-                    subprocess.run, [CLI, "key", "check", engine, mode, source, target, "--json"],
+                    subprocess.run, [CLI, "key", "check", engine, mode, source, target, *flags, "--json"],
                     env=env, capture_output=True, timeout=20)
             self.assertEqual(list(Path(home).iterdir()), [tool])
             self.assertEqual(run.stderr, b"")
@@ -85,6 +85,27 @@ esac
                              error="engine-refused" if refusal else None)
             paths = ["/v1/models/gpt-transcribe", "/v1/models/gpt-6-luna"]
             self.assertEqual(seen, paths if mode == "translate" else paths[:1])
+
+    async def test_translation_sample_uses_only_fixed_text_and_returns_no_provider_content(self):
+        for status, code in [(200, None), (401, "translation-access"), (403, "translation-refused")]:
+            seen = []
+
+            async def handler(peer):
+                seen.append((peer.method, peer.path))
+                request = json.loads(peer.body)
+                self.assertEqual(request["model"], "gpt-6-luna")
+                self.assertIs(request["store"], False)
+                setup, greeting = request["messages"]
+                self.assertIn("BCP-47 code fr", setup["content"])
+                self.assertEqual(greeting, {"role": "user", "content": "Hola, buenas tardes."})
+                if status == 200:
+                    peer.reply(status, {"choices": [{"message": {"content": "Bonjour."}}]})
+                else:
+                    reason = "Missing scopes" if status == 401 else "Denied"
+                    peer.reply(status, {"error": {"message": reason + " openai-test-key"}})
+
+            await self.check(handler, "openai-phrases", flags=["--test-translation"], error=code, result="translated")
+            self.assertEqual(seen, [("POST", "/v1/chat/completions")])
 
     async def test_errors_never_echo_provider_text(self):
         for status, reason, code in ((401, "invalid_api_key", "bad-key"), (401, "Missing scopes", "engine-refused"),

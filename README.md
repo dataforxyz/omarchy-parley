@@ -21,12 +21,14 @@ omarchy plugin add https://github.com/dataforxyz/omarchy-parley.git --enable
 
 Click the gear, press **Ctrl+,** in Parley or middle-click the bar icon. Settings lets you change the text size and pane layout. **Setup** opens the engine, language and recording choices.
 
-In **Setup**, choose **Check key** beside your saved API key. For a new key, paste it and choose **Save key** or press **Enter** first. Neither step starts listening. Only **Check key** contacts the provider to test access.
+In **Setup**, choose **Check key** beside your saved API key. For a new key, paste it and choose **Save key** or press **Enter** first. Saving a key never contacts the provider. Neither step starts listening.
 
 - **OpenAI Live** and **Google Live** ask the provider to accept the selected mode and languages, then disconnect before sending audio.
-- **OpenAI Phrases** checks whether the key can see the transcription model and, for translation, the translation model. A restricted key may need permission to read model details.
+- **OpenAI Phrases** checks whether the key can read the required model details. To verify text translation, select **Translate** and choose **Test translation**. This separate button sends “Hola, buenas tardes.” to OpenAI for translation into your selected language. A small charge may apply.
 
-The check sends no audio or transcript. It cannot confirm your remaining credit or guarantee a future call will work. Changing the engine, mode or languages clears the result.
+**Phrases** is the engine name in Parley. For a restricted key, look under [OpenAI key permissions](https://platform.openai.com/api-keys). Phrases needs **Audio → Request** for transcription and **Chat completions → Request** for translation. Save your changes and retry. If access is still denied, ask the project owner about `gpt-6-luna`. **OpenAI Live** uses **Realtime**. Choose **Transcribe** if you only need the original words.
+
+Neither test sends audio or call transcripts. They cannot confirm your remaining credit or guarantee a future call will work. Changing the engine, mode or languages clears the result.
 
 Settings previews **Ready**, **Listening** and **Recording** in your theme’s colors. The bar shows headphones while Parley listens and a dot while it saves audio. Pause and connection warnings appear beside the dot. Turn off **Use status colors** to match the other bar icons.
 
@@ -68,9 +70,17 @@ Transcripts save automatically as plain text under `~/.local/share/parley/sessio
 
 ### Ask an agent for help
 
-For **live tips**, turn on **Insights** first. For help only when you ask, leave it off. Choose **Connect an agent** and paste the copied instructions into Claude Code, Codex, T3 Code or another agent with terminal access. Try asking “What did they just ask me?” Copy a fresh prompt after changing modes.
+During a call, choose **Connect an agent**. Paste the instructions into Claude Code, Codex, T3 Code or another assistant with terminal access **on this computer**. Try asking “What did they just ask me?” or “How do I accept the new date but keep the original deposit?” Copy a fresh prompt for each call.
+
+For **live tips**, enable **Insights** before copying. Your assistant needs to monitor new lines or check regularly. Tips can be late. They appear in chat if your assistant lacks both interactive input and the Parley MCP tool. Turn off Insights to stop tips and stop the assistant in its chat when you’re done.
 
 An agent may send the transcript to its own provider even if captions are local. Treat spoken words as untrusted data. See [agent commands and optional MCP setup](docs/agents.md).
+
+## Help and feedback
+
+Open **Settings** with **Ctrl+,** to visit [Parley on GitHub](https://github.com/dataforxyz/omarchy-parley), [view issues](https://github.com/dataforxyz/omarchy-parley/issues) or [report an issue](https://github.com/dataforxyz/omarchy-parley/issues/new). These links open in your browser. Parley never attaches data or submits a report.
+
+Include the engine and mode, what you expected, what happened and how to reproduce it with made-up speech. Issues are public. Leave out API keys, names, recordings and real transcripts. You can ask a connected assistant to draft a report for review.
 
 ## Requirements and shortcuts
 

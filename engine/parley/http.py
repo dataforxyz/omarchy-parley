@@ -47,6 +47,10 @@ def credentials(config):
     return key
 
 
+class AccessDenied(EngineError):
+    """The provider identified a permissions problem with this operation."""
+
+
 def api_error(status, body, *, phrase=False):
     """Classify locally. Never expose a provider's text, even in tracebacks."""
     if isinstance(body, dict) and isinstance(body.get("code"), int):
@@ -54,8 +58,9 @@ def api_error(status, body, *, phrase=False):
     if isinstance(body, bytes):
         body = body.decode(errors="replace")
     message = str(body).lower()
-    if status == 401 and any(s in message for s in ("missing scopes", "insufficient_scope", "insufficient permissions")):
-        return EngineError("engine-refused", fatal=True)
+    if status in (401, 403) and any(s in message for s in (
+            "missing scopes", "insufficient_scope", "insufficient permissions")):
+        return AccessDenied("engine-refused", fatal=True)
     if status == 401 or any(s in message for s in (
             "invalid_api_key", "api_key_invalid", "unauthenticated", "api key not valid",
             "invalid api key", "incorrect api key", "authentication_error")):

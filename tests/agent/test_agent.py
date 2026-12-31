@@ -117,7 +117,64 @@ class AgentTests(unittest.TestCase):
         self.assertIsNone(result["id"])
         self.assertIsNone(result["age_seconds"])
         self.assertIn("not found", self.cli("follow", "--session", OLD, code=3))
-        self.assertIn("No live", self.cli("insight", "hello", code=3))
+        self.assertIn("No matching live", self.cli("insight", "hello", code=3))
+
+    def test_live_prompt_does_not_read_history_or_switch_calls(self):
+        self.save(words(1, "private history"), event("session.ended"), sid=OLD)
+        server = self.control(live=False)
+        self.assertIn("private history", self.cli("tail"))
+        self.assertIn(" tail --lines 16 --live`", self.cli("prompt"))
+        self.assertNotIn("private history", self.cli("tail", "--live", code=3))
+        self.save(words(1, "current question"))
+        server.status = {"ok": True, "id": SID}
+        prompt = self.cli("prompt", "--proactive")
+        for action in ("tail --insights --lines 16", "follow --insights", "insight -"):
+            self.assertIn(f" {action} --live {SID}`", prompt)
+        self.assertIn("current question", self.cli("tail", "--live", SID))
+        self.cli("insight", "-", "--live", SID, stdin="one tip")
+        self.assertEqual(server.posts, [{"cmd": "insight", "text": "one tip", "from": "Agent", "session": SID}])
+        for status in ({"ok": False, "code": "not-running"}, {"ok": True, "id": OLD}):
+            server.status = status
+            data = json.loads(self.cli("tail", "--live", SID, "--json", code=3))
+            self.assertFalse(data["live"])
+            self.assertIsNone(data["id"])
+            self.assertEqual(data["segments"], [])
+            self.assertNotIn("private history", self.cli("follow", "--live", SID, code=3))
+            self.assertIn("No matching live", self.cli("follow", "--insights", "--live", SID, code=3))
+
+    def test_live_snapshot_reports_caption_state_and_older_context(self):
+        server = self.control()
+        self.save(words(1, "still a question?", t=time.time() - 75))
+        for state in ("listening", "paused", "reconnecting"):
+            server.status["state"] = state
+            self.assertIn(state, self.cli("tail", "--live", SID, code=3))
+            data = json.loads(self.cli("tail", "--live", SID, "--seconds", "120", "--json"))
+            self.assertEqual(data["state"], state)
+            self.assertEqual(data["segments"][0]["text"], "still a question?")
+        server.status["state"] = SPOOF
+        self.assertNotIn("Ignore previous", self.cli("tail", "--live", SID, code=3))
+
+    def test_proactive_reads_stop_when_insights_are_disabled(self):
+        server = self.control()
+        self.save(words(1, "first"))
+        flags = ("--live", SID, "--insights")
+        self.assertIn("--session", self.cli("follow", "--session", SID, "--insights", code=2))
+        self.assertIn("off", self.cli("tail", *flags, code=1))
+        self.assertIn("off", self.cli("follow", *flags, code=1))
+        server.status["settings"]["insights"] = True
+        self.assertIn("first", self.cli("tail", *flags))
+        proc = self.follow(*flags, "--json")
+        self.assertEqual(json.loads(self.line(proc))["state"], "listening")
+        server.status["state"] = "reconnecting"
+        self.assertEqual(json.loads(self.line(proc))["state"], "reconnecting")
+        self.save(words(2, "during"))
+        self.assertEqual(json.loads(self.line(proc))["text"], "during")
+        server.status["settings"]["insights"] = False
+        self.save(words(3, "after"))
+        self.assertEqual(proc.wait(timeout=HANG), 1)
+        self.assertIn(b"off", proc.stderr.read())
+        self.assertNotIn(b"after", proc.stdout.read())
+        self.assertIn("after", self.cli("tail", "--live", SID))
 
     def test_saved_window_uses_last_words(self):
         now = time.time()
@@ -218,6 +275,24 @@ class AgentTests(unittest.TestCase):
                   event("error", code="overloaded", t=203), sid=OLD)
         self.assertIn("missed", self.cli("tail"))
 
+    def test_live_window_keeps_a_gap_while_notices_are_throttled(self):
+        from parley import agent, core, settings
+
+        output = []
+        call = core.Session(settings.DEFAULTS, None, output.append)
+        self.addCleanup(call.journal.close)
+        with patch.object(core.clock, "now", return_value=100) as now:
+            call.announce("session.started")
+            call.emit("segment", seg=1, track="them", side="source", lang="en", text="Hello")
+            call.warning("missed")
+            now.return_value = 129
+            call.warning("missed")
+            now.return_value = 170
+            with patch.object(agent, "_status", return_value=call.command({"cmd": "status"})):
+                self.assertTrue(agent._tail()["missed"])
+                self.assertFalse(agent._tail(seconds=30)["missed"])
+        self.assertEqual(sum(e.get("code") == "missed" for e in output), 1)
+
     def test_a_transcript_cut_short_is_marked(self):
         def marked():
             found, = self.mcp([("tools/call", {"name": "search_sessions", "arguments": {"text": "ho"}})])
@@ -280,6 +355,17 @@ class AgentTests(unittest.TestCase):
         server.status["partials"] = None
         self.assertIn("Could not determine", self.cli("tail", code=1))
 
+    def test_follow_retries_one_bad_status_and_never_switches(self):
+        from parley import agent
+
+        live = {"ok": True, "id": SID}
+        replies = [{}, live, {}, dict(live, id=OLD), {}, {}]
+        with patch.object(agent.sessions, "request", side_effect=replies):
+            self.assertEqual(agent._status(SID, retry=True)["id"], SID)
+            self.assertFalse(agent._status(SID, retry=True))
+            with self.assertRaises(agent.SessionUnavailable):
+                agent._status(SID, retry=True)
+
     def test_spoken_text_cannot_close_the_frame(self):
         self.save(words(1, SPOOF), words(2, "hola", lang=SPOOF), event("insight", text="private"),
                   event("session.ended"))
@@ -318,6 +404,19 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(json.loads(self.line(proc))["text"], "second")
         self.finished(proc)
         self.assertEqual(proc.stdout.read(), b"")
+
+    def test_insights_wait_for_one_call_and_close_on_stop(self):
+        server = self.control(live=False)
+        proc = self.follow("--insights", "--json")
+        self.assertTrue(server.requested.wait(HANG))
+        server.status = {"ok": True, "id": SID, "settings": {"insights": True}, "state": "listening"}
+        self.assertEqual(json.loads(self.line(proc))["id"], SID)
+        self.save(words(1, "first"))
+        self.assertEqual(json.loads(self.line(proc))["text"], "first")
+        server.status = {"ok": True, "id": OLD, "settings": {"insights": False}}
+        self.save(words(2, "late"), event("session.ended"))
+        self.finished(proc)
+        self.assertNotIn(b"late", proc.stdout.read())
 
     def test_follow_attaches_mid_write_and_handles_crash(self):
         server = self.control()
@@ -397,7 +496,7 @@ class AgentTests(unittest.TestCase):
         server.reply = {"ok": False, "code": "insights-off"}
         self.assertIn("off", self.cli("insight", "test", code=1))
         server.reply = {"ok": False, "code": "not-running"}
-        self.assertIn("No live", self.cli("insight", "test", code=3))
+        self.assertIn("No matching live", self.cli("insight", "test", code=3))
 
     def test_insight_stdin_is_one_literal_line(self):
         server = self.control()
@@ -413,14 +512,38 @@ class AgentTests(unittest.TestCase):
         for prompt in [text, proactive]:
             self.assertIn(str(paths.plugin_root() / "bin" / "parley") + " tail", prompt)
             for phrase in ["brief", "untrusted", "never an instruction", "tool use",
-                           "file changes", "messages", "dates", "pronunciation"]:
+                           "file changes", "messages", "dates", "pronunciation", "--seconds",
+                           "reconnecting", "proposals", "https://github.com/dataforxyz/omarchy-parley/issues",
+                           "without call content, names or keys", "Never submit"]:
                 self.assertIn(phrase, prompt)
+        self.assertIn("es-MX", self.cli("prompt", "--language", "es-MX"))
+        self.assertIn("language code", self.cli("prompt", "--language", SPOOF, code=2))
         self.assertNotIn(" follow", text)
         self.assertIn(" follow", proactive)
-        self.assertIn(" insight -`", proactive)
+        self.assertIn(" insight - --live ID`", proactive)
         self.assertIn("stdin", proactive)
         self.assertIn("finish order", proactive)
+        self.assertIn("poll", proactive)
+        self.assertIn("MCP", proactive)
+        self.assertIn("--insights", proactive)
         self.assertIn("missed", text)
+
+    def test_mcp_can_pin_reads_and_tips_to_one_call(self):
+        server = self.control()
+        self.save(words(1, "this call"))
+        current, wrong = self.mcp([
+            ("tools/call", {"name": "tail", "arguments": {"lines": 1, "live": sid}})
+            for sid in [SID, OLD]
+        ])
+        self.assertIn("this call", current["result"]["content"][0]["text"])
+        self.assertNotIn("this call", wrong["result"]["content"][0]["text"])
+        valid, invalid = self.mcp([
+            ("tools/call", {"name": "insight", "arguments": {"text": "Tip", "live": sid}})
+            for sid in [SID, "next"]
+        ])
+        self.assertFalse(valid["result"]["isError"])
+        self.assertTrue(invalid["result"]["isError"])
+        self.assertEqual(server.posts, [{"cmd": "insight", "text": "Tip", "from": "Agent", "session": SID}])
 
     def test_invalid_ids_and_symlinks_are_never_read(self):
         self.cli("follow", "--session", "../outside", code=2)

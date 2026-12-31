@@ -4,6 +4,7 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "Data.js" as Data
 
 FocusScope {
   id: workspace
@@ -19,9 +20,10 @@ FocusScope {
   readonly property string message: {
     if (micChange) return micChange
     const key = service.notice
-    if (key) return tr.t(key)
+    if (key && !(cramped && key === "promptCopied")) return tr.t(key)
     if (service.changingEngine) return tr.t("switching").arg(provider(engine))
-    return (reading ? service.archive.incomplete : captioning && service.live.incomplete) ? tr.t("incomplete") : ""
+    if (cramped && service.problem) return ""  // The full warning returns after dismissal.
+    return (reading ? service.archive.incomplete : captioning && service.live.incomplete) ? tr.t(cramped ? "missed" : "incomplete") : ""
   }
   readonly property bool canConfigure: !service.busy || (service.active && service.confirmed && !service.stopping)
   readonly property bool recording: service.savingAudio && service.active
@@ -220,6 +222,13 @@ FocusScope {
       color: workspace.urgent
     }
     Tool {
+      visible: !alert.storage && alert.problem === "translation-access"
+      iconText: "󰏌"
+      label: workspace.tiny ? "" : hint
+      hint: workspace.tr.t("key.permissions")
+      onClicked: Qt.openUrlExternally(Data.openaiKeys)
+    }
+    Tool {
       visible: !alert.storage && !workspace.service.busy && (alert.retry ||
                (workspace.captioning && !workspace.setup && workspace.service.setupProblem))
       label: workspace.tr.t(alert.retry ? "retry" : "setup")
@@ -301,8 +310,8 @@ FocusScope {
         }
         RowLayout {
           enabled: workspace.canConfigure
-          visible: workspace.captioning && !(workspace.height < Style.space(340) && workspace.compact &&
-              workspace.warningBook && workspace.service.problem)
+          visible: workspace.captioning && !(workspace.compact && workspace.service.problem &&
+              workspace.height < Style.space(workspace.warningBook ? 340 : 180))
           Layout.row: workspace.compact ? 1 : 0
           Layout.column: workspace.compact ? 0 : 1
           Layout.columnSpan: workspace.compact ? 2 : 1
@@ -406,7 +415,7 @@ FocusScope {
       visible: !workspace.setup && (workspace.reading ? book.notes.count > 0 :
           workspace.captioning && workspace.settings.insights)
       Layout.fillWidth: true
-      Layout.preferredHeight: Math.min(Style.space(90), Math.max(Style.space(44), workspace.height * 0.135))
+      Layout.preferredHeight: Math.min(Style.space(90), Math.max(Style.space(workspace.cramped ? 28 : 44), workspace.height * 0.135))
     }
 
     Rule {
@@ -466,7 +475,9 @@ FocusScope {
       }
       Tool {
         visible: workspace.captioning
-        iconText: "󰌷"
+        readonly property bool copied: workspace.service.notice === "promptCopied"
+        iconText: copied ? "󰄬" : "󰌷"
+        onCopiedChanged: if (copied) Accessible.announce(workspace.tr.t("promptCopied"), Accessible.Polite)
         label: workspace.compact ? "" : workspace.tr.t("connect")
         hint: workspace.tr.t("connect")
         onClicked: workspace.service.connectAgent()

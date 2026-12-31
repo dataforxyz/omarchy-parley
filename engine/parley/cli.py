@@ -158,7 +158,8 @@ def _key(args):
 
 def _check_key(args):
     engine = engines.load().get(args.engine)
-    if not engine or not engine.info.provider or not hasattr(engine, "check"):
+    probe = getattr(engine, "check_translation" if args.test_translation else "check", None)
+    if not probe or not engine.info.provider or (args.test_translation and args.mode != "translate"):
         return 2
 
     async def check():
@@ -168,7 +169,7 @@ def _check_key(args):
             raise EngineError("keyring" if status == "unavailable" else "no-key")
         config = EngineConfig(args.mode, args.source, args.target, "them", key)
         async with asyncio.timeout(10):
-            return await engine.check(config)
+            return await probe(config)
 
     try:
         result = asyncio.run(check())
@@ -261,6 +262,9 @@ def main():
                             ("set", "read a key from hidden terminal input or one line of stdin")]:
         add(action, _key, summary, key).add_argument("provider", help="openai or google")
     check = add("check", _check_key, "check the saved key with the selected cloud engine without audio", key)
+    check.allow_abbrev = False
+    check.add_argument("--test-translation", action="store_true",
+                       help="OpenAI Phrases only: translate a fixed greeting instead of looking up models (may cost credit)")
     for name in ("engine", "mode", "source", "target"):
         check.add_argument(name)
     saved = add("sessions", _sessions, "find and manage saved transcripts").add_subparsers(dest="action")

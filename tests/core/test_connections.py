@@ -169,7 +169,7 @@ class Switches(Scripted):
             engine = self.next if self.session.engine is self.first else self.first
             self.change(engine=engine.info.id)
             await self.switched(engine)
-            self.assertEqual(self.session.complete, complete)
+            self.assertEqual(self.session.missed_at is None, complete)
 
     async def test_late_refusal_leaves_a_newer_choice_alone(self):
         self.greet = False
@@ -198,7 +198,7 @@ class Switches(Scripted):
         self.first.calls[0].fail = True
         self.send(0)
         await self.until(lambda: self.session.state == "reconnecting")
-        self.session.complete = True  # only what happens from here on
+        self.session.missed_at = None  # only what happens from here on
         for _ in range(3):
             self.send(10)
         self.session.stop()
@@ -214,7 +214,7 @@ class Switches(Scripted):
         await self.until(lambda: self.next.calls and self.next.calls[0].blocks)
         self.assertEqual(self.next.calls[0].blocks, [222])
         self.assertIs(self.session.tracks["them"].capture, capture)
-        self.assertTrue(self.session.complete)
+        self.assertIsNone(self.session.missed_at)
 
     async def test_refused_key_after_a_change_reports_unheard_speech(self):
         async def refuse(cfg, stream, out):
@@ -395,7 +395,7 @@ class Switches(Scripted):
 
     async def test_device_loss_is_not_silent(self):
         self.sources["them"][1](None)
-        self.assertFalse(self.session.complete)
+        self.assertIsNotNone(self.session.missed_at)
         self.assertTrue(any(e.get("code") == "missed" for e in self.log))
 
     async def test_unplanned_disconnect(self):
@@ -412,7 +412,7 @@ class Switches(Scripted):
         self.change(engine="next")
         await self.switched(self.next)
         await self.until(lambda: self.session.state == "reconnecting")
-        self.session.complete = True  # only what happens from here on
+        self.session.missed_at = None  # only what happens from here on
         self.send(102)
         self.session.stop()
         await self.task

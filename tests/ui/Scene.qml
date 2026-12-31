@@ -112,7 +112,10 @@ ShellRoot {
     function read() {
       const state = []
       scene.panes(panel.workspace, state)
+      let view = panel.workspace && panel.workspace.Window.window.activeFocusItem
+      while (view && view.atYEnd === undefined) view = view.parent
       return JSON.stringify({phase: backend.phase, busy: backend.busy, loaded: !!panel.workspace,
+        viewEnd: view && view.atYEnd,
         count: backend.live.source.count, notes: backend.live.notes.count,
         problem: backend.problem, notice: backend.notice, settings: backend.settings,
         saving: backend.writing || Object.keys(backend.dirty).length > 0,

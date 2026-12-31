@@ -134,7 +134,8 @@ elif args[0] == "test-audio" or args[:2] == ["key", "check"]:
         emit(dict(type="error", code=(home / "fail").read_text()))
         sys.exit(1)
     if args[0] == "key":
-        emit(dict(type="done", result="models" if args[2] == "openai-phrases" else "accepted"))
+        result = "models" if args[2] == "openai-phrases" else "accepted"
+        emit(dict(type="done", result="translated" if "--test-translation" in args else result))
     elif (home / "silent").exists():
         emit(dict(type="done", result="quiet"))
     elif args[1] == "speakers" or "--playback" in args:

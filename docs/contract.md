@@ -27,7 +27,7 @@ agents, terminal ───── bin/parley tail | follow | insight | sessions .
 | `$XDG_DATA_HOME/parley/models/`, `.../runtime/` | local caption and speaker models and their runtimes |
 | `$XDG_RUNTIME_DIR/parley/engine.lock`, `control.sock` | single instance lock, control socket |
 
-Session directories use mode 0700 and files use 0600. `<id>` is `YYYY-MM-DD_HHMMSS` in local time, with `-2` etc. on collision. Validate external IDs with [`paths.session_id`](../engine/parley/paths.py) before accessing disk. The first nonempty caption creates the directory. At shutdown Parley discards sessions without a final caption.
+Session directories use mode 0700 and files use 0600. New IDs use local time (`YYYY-MM-DD_HHMMSS`) followed by a hyphen and a random decimal suffix. This distinguishes calls started in the same second even if the first left no files. Earlier IDs with or without a numeric suffix still work. Validate external IDs with [`paths.session_id`](../engine/parley/paths.py) before accessing disk. The first nonempty caption creates the directory. At shutdown Parley discards sessions without a final caption.
 
 ## Events
 
@@ -53,16 +53,18 @@ One JSON object per line, UTF-8. Every event has `v` (1), `type` and `t` (Unix s
 
 The UI translates each error `code`. The optional `detail` is for diagnostics. Codes include `no-key`, `bad-key`, `no-credit`, `rate-limited`, `network`, `no-audio-device`, `engine-refused`, `not-set-up`, `unsupported-language`, `already-running` and `internal`. The nonfatal warnings `overloaded` and `missed` flag skipped audio or possible gaps in speech. `audio-not-saved` and `transcript-not-saved` flag disk errors while captions continue.
 
+After a successful transcription, OpenAI Phrases reports `translation-access` if Chat Completions explicitly reports missing permissions and `translation-refused` for other generic refusals. Both keep the original text. Invalid keys, rate limits and exhausted credit retain their own codes. Provider error text stays out of the journal.
+
 ## Engine process stdin
 
-Send one JSON command per line. Use `{"cmd":"stop"}` to end the session and `{"cmd":"insight","text":"Check the date"}` to post a tip.
+Send one JSON command per line. Use `{"cmd":"stop"}` to end the session and `{"cmd":"insight","text":"Check the date"}` to post a tip. An optional `session` on the tip must match the live ID. A mismatch returns `not-running` before posting or saving the tip.
 
 - `{"cmd":"configure","mode":"transcribe"}` changes the mode. `configure` accepts any subset of `engine`, `mode`, `source`, `target`, `mic` and `insights`. Only affected streams restart. Only a provider change restarts capture. The previous connection drains in parallel. Engines ignore `source` outside their `source_modes`.
 - Send increasing `request` numbers to track changes. Each `config` reports the last request answered. A refusal emits a nonfatal `error` followed by the active `config`. Captions continue. A newer choice supersedes a pending refusal.
 - `{"cmd":"mic","on":false}` stops the microphone immediately, even during a pending change. A `config` event confirms the result. Omit `on` to toggle the last requested value. The reply includes `mic`. Computer audio continues. Insights changes also apply immediately.
 - Commands affect the current call only. The window saves its own engine, language, mode and mic-on changes after confirmation. It saves mic-off and Insights immediately.
 
-The control socket accepts the same commands plus `{"cmd":"status"}`. Each connection carries one request and one reply, either `{"ok":true,…}` or `{"ok":false,"code":…}`. Status includes `id`, `state`, `path`, session time `t`, `saving` (false after a failed event write), active `settings`, `usage` and `partials`.
+The control socket accepts the same commands plus `{"cmd":"status"}`. Each connection carries one request and one reply, either `{"ok":true,…}` or `{"ok":false,"code":…}`. Status includes `id`, `state`, `path`, session time `t`, `saving` (false after a failed event write), active `settings`, `usage` and `partials`. The `missed_at` timestamp tracks the latest gap even when repeated warnings are throttled. It is null until a gap occurs.
 
 ## Settings
 
@@ -102,17 +104,19 @@ Every read command in `bin/parley` takes `--json`. Exit codes are 0 for success,
 | `settings [get [KEY] / set KEY=VALUE…]` | read or update preferences |
 | `engines` | every engine's info, languages, key status, cost |
 | `key status/set/clear PROVIDER` | keyring under `service=parley account=<provider>`. `set` reads stdin only |
-| `key check ENGINE MODE SOURCE TARGET` | check the saved key for a cloud engine and language selection without capturing or sending audio |
+| `key check ENGINE MODE SOURCE TARGET [--test-translation]` | check a cloud key without audio. The optional flag requests a potentially billable sample translation in OpenAI Phrases Translate only |
 | `sessions [list/show ID/search TEXT/delete ID…]` | `search -` reads the text from stdin |
 | `setup {local,speakers} [--status / --remove]` | check, download or remove optional models. Changes require confirmation unless you pass `--yes` |
-| `tail [--seconds N / --lines N]` | latest transcript, including current partials when live |
-| `follow [--session ID]` | prints segments as they arrive, waits for the next session if none |
-| `insight TEXT [--from NAME]` | post a tip to the live session. `insight -` reads one line from stdin |
+| `tail [--seconds N / --lines N] [--live [ID]] [--insights]` | latest transcript, including partials and state when live. Either flag excludes saved sessions |
+| `follow [--live ID / --session ID] [--insights]` | follow one call. Only `--session` permits replay. `--live` and `--insights` include live state updates |
+| `insight TEXT [--from NAME] [--live ID]` | post a tip, optionally scoped to one call. `insight -` reads one line from stdin |
 | `speakers ID [--count N / --show / --name N]` | identify or name the speakers in a saved recording |
-| `prompt [--proactive]` | prints the ready-to-paste agent prompt |
+| `prompt [--proactive] [--language CODE]` | print the agent prompt with the current live ID when available |
 | `mcp` | stdio MCP server |
 
 `cli.py` dispatches commands. `agent.py`, `localsetup.py` and `speakers.py` register theirs with `add_commands(subparsers)`.
+
+For [agent commands](agents.md), `--live ID` requires the specified call to be active. `--insights` stops reads if Insights are disabled and cannot be combined with replay. The MCP `tail` and `insight` tools also accept a `live` ID.
 
 Audio tests share the engine lock. They use no caption engine, key or session files. The mic test rejects a playback monitor before capture. Only explicit replay buffers the mic sample in memory. Capture closes before playback through `paplay`.
 
@@ -126,7 +130,7 @@ With `--json`, one line per event reports `type=progress` with a normalized RMS 
 - `status`: settings in use are under `settings`, `path` is the session directory (null before the first words), `partials` is a list of `partial` events.
 - `parley engines --json`: a list of objects with every `EngineInfo` field under its Python name, plus `available` (null or an error code) and `key` (`set`, `missing`, `unavailable`, or null when no key is needed).
 - `parley key status/set/clear … --json` returns `{"provider":…,"key":…}`, never the key itself.
-- `parley key check … --json` returns `{"type":"done","result":"accepted"}` for a Live session acknowledgement or `{"type":"done","result":"models"}` for Phrases model visibility. Failures return `{"type":"error","code":…}` with a local error code. The check creates no caption session or files.
+- `parley key check … --json` returns `{"type":"done","result":"accepted"}` for a Live session acknowledgement or `{"type":"done","result":"models"}` for Phrases model visibility. With `--test-translation`, Phrases sends the fixed greeting “Hola, buenas tardes.” through the normal translation endpoint instead of looking up models. A nonempty response returns `{"type":"done","result":"translated"}`. Failures return `{"type":"error","code":…}` with a local error code. Checks create no caption sessions or files.
 - `parley settings get/set --json`: the whole settings object, or the value for `get KEY`.
 - `parley sessions list/search --json`: a list of `{id, t, live, engine, mode, source, target, mic, preview, seconds, duration, cost}`. Older sessions have no `duration`; readers fall back to `seconds`. `show --json`: a list of events.
 - `parley setup local --status --json`: `{"ready":bool,"bytes":<total download>,"runtime":<path>,"models":<path>}`.

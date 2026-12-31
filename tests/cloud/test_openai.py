@@ -248,6 +248,32 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([code for code, _ in out.warnings], ["missed", "missed"])
         self.assertEqual(out.phrases, [(1700000001, 1700000001.1, "Hola", None, "es")])
 
+    async def test_translation_refusal_keeps_the_original_and_names_the_failed_step(self):
+        paths = []
+
+        async def handler(peer):
+            paths.append(peer.path)
+            if peer.path == "/v1/audio/transcriptions":
+                return peer.reply(200, {"text": "Hola, buenas tardes."})
+            if status == 200:
+                return peer.reply(200, {"choices": [{"message": {"content": None, "refusal": "private provider detail"}}]})
+            peer.reply(status, {"error": {"message": message + " private provider detail"}})
+
+        for status, message, expected in [(403, "Denied", "translation-refused"),
+                                          (200, "", "translation-refused"),
+                                          (401, "Missing scopes", "translation-access"),
+                                          (403, "Insufficient permissions", "translation-access"),
+                                          (401, "Invalid API key", "bad-key")]:
+            paths.clear()
+            out = Output()
+            with self.assertRaises(EngineError) as failure:
+                await run(PHRASES, handler, audio=chunks(1, 16000), out=out)
+            self.assertEqual(paths, ["/v1/audio/transcriptions", "/v1/chat/completions"])
+            self.assertEqual(out.phrases[0][2:4], ("Hola, buenas tardes.", None))
+            self.assertEqual(failure.exception.code, expected)
+            self.assertEqual(failure.exception.fatal, status != 200)
+            self.assertNotIn("private provider detail", str(failure.exception))
+
     async def test_cancel_concurrent_phrases(self):
         waiting = asyncio.Event()
         active = 0

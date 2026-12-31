@@ -3,6 +3,7 @@ import errno
 import fcntl
 import json
 import os
+import secrets
 import shutil
 import socket
 import stat
@@ -156,13 +157,13 @@ class Journal:
     """Reserve the id under the engine lock. Defer all writes until the first word."""
 
     def __init__(self):
+        # Prompts can outlive an empty call, which leaves no directory to reserve its ID.
         base = time.strftime("%Y-%m-%d_%H%M%S")
-        self.id = base
-        suffix = 1
-        while os.path.lexists(paths.session_dir(self.id)):
-            suffix += 1
-            self.id = f"{base}-{suffix}"
-        self.path = paths.session_dir(self.id)
+        while True:
+            self.id = f"{base}-{secrets.randbits(48)}"
+            self.path = paths.session_dir(self.id)
+            if not os.path.lexists(self.path):
+                break
         self.saved = False
         self.has_words = False
         self.rows = 0

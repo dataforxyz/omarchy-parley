@@ -299,7 +299,8 @@ class Lifecycle(PrivateAudio, unittest.TestCase):
         note = {"cmd": "insight", "text": "help", "from": "test"}
         self.assertEqual(sessions.request(note)["code"], "insights-off")
         self.assertTrue(sessions.request({"cmd": "configure", "insights": True})["ok"])
-        self.assertTrue(sessions.request(note)["ok"])
+        self.assertEqual(sessions.request(dict(note, session="2021-01-01_123456"))["code"], "not-running")
+        self.assertTrue(sessions.request(dict(note, session=initial["id"]))["ok"])
         self.until(type="insight")
         self.send(cmd="configure", mic=True)
         self.until(type="config", mic=True)

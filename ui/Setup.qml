@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "Data.js" as Data
 
 Form {
   id: setup
@@ -11,7 +12,7 @@ Form {
   readonly property var tr: service.strings
   readonly property var engine: service.engine
   readonly property bool local: !!engine && engine.id === "local"
-  readonly property string keyPage: !engine ? "" : engine.provider === "openai" ? "https://platform.openai.com/api-keys" :
+  readonly property string keyPage: !engine ? "" : engine.provider === "openai" ? Data.openaiKeys :
       engine.provider === "google" ? "https://aistudio.google.com/apikey" : ""
   readonly property bool shortForm: height < Style.space(430)
   readonly property bool missing: local && engine.available === "not-set-up"

@@ -4,6 +4,7 @@ import qs.Commons as Commons
 
 Item {
   id: reading
+  clip: true
   required property var desk
   required property bool archive
   readonly property var service: desk.service
@@ -12,10 +13,11 @@ Item {
   readonly property var config: archive ? book.config : service.current
   readonly property bool translating: archive ? book.target.count > 0 : config.mode === "translate"
   readonly property bool original: !translating || settings.showSource
-  readonly property bool translated: translating && settings.showTarget
+  readonly property bool translated: translating && settings.showTarget &&
+      (!original || !service.ended || !book.source.count || book.target.count > 0)
   readonly property bool both: original && translated
   readonly property bool columns: settings.layout === "columns" ||
-      (settings.layout === "auto" && (width >= Style.space(760) || desk.height < Style.space(220)))
+      (settings.layout === "auto" && (width >= Style.space(760) || height < Style.space(136)))
   readonly property int span: Math.max(0, (columns ? width : height) - handle)
   readonly property int handle: Style.space(12)
   readonly property int minimum: Math.min(span / 2, Style.space(columns ? 140 : 62))

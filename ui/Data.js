@@ -1,6 +1,7 @@
 .pragma library
 
 const icons = {idle: "󰨖", listening: "󰋋", recording: "󰑊", paused: "󰏤", error: "󰀪", reconnecting: "󰑓"}
+const openaiKeys = "https://platform.openai.com/api-keys"
 
 const defaults = {
   engine: "openai-live", mode: "translate", source: "auto", target: "en",
@@ -63,7 +64,7 @@ function validEvent(e) {
 
 function errorCode(value) {
   return ["no-key", "bad-key", "no-credit", "rate-limited", "network", "no-audio-device",
-          "engine-refused", "not-set-up", "unsupported-language", "already-running",
+          "engine-refused", "translation-refused", "translation-access", "not-set-up", "unsupported-language", "already-running",
           "insights-off"].includes(value) ? value : "internal"
 }
 

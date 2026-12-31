@@ -46,6 +46,7 @@ TabbedPopup {
     ColumnLayout {
       id: general
       width: form.pageWidth
+      x: form.scrollBar.mirrored ? form.width - width : 0
       visible: !prefs.secondTab
       spacing: prefs.gap
       Option {
@@ -139,11 +140,35 @@ TabbedPopup {
           }
         }
       }
+      Rule { Layout.fillWidth: true }
+      Paragraph {
+        text: prefs.tr.t("support.privacy")
+        font.pixelSize: Style.font.bodySmall
+      }
+      Flow {
+        Layout.fillWidth: true
+        spacing: Style.space(6)
+        Repeater {
+          model: [["GitHub", ""], [prefs.tr.t("support.issues"), "/issues"],
+                  [prefs.tr.t("support.report"), "/issues/new"]]
+          Tool {
+            required property var modelData
+            label: modelData[0]
+            hint: "https://github.com/dataforxyz/omarchy-parley" + modelData[1]
+            Accessible.name: label
+            Accessible.description: hint
+            iconText: "󰏌"
+            bordered: true
+            onClicked: Qt.openUrlExternally(hint)
+          }
+        }
+      }
     }
     AudioTests {
       id: tests
       visible: prefs.secondTab
       width: form.pageWidth
+      x: general.x
       dialog: prefs
     }
   }
