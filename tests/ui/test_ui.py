@@ -277,6 +277,8 @@ class Window(unittest.TestCase):
                     source="es-ES", target="pt-BR", mic=False)
             readable("Original", "Translation", "PT-BR")
             self.assertEqual(d.state()["panes"][1]["language"], "Brazilian Portuguese")
+        with display("empty", "840x520", scale=2, font_size=18) as d:
+            readable("Press Ctrl+Space to start.", "Translations appear here.")
         with display("empty", "420x260", language="de", font_size=22) as d:
             readable("OpenAI Live", "Übersetzen", "Ctrl+Space", "Englisch")
             d.click("mode")
