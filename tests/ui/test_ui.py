@@ -248,20 +248,21 @@ class Window(unittest.TestCase):
             d.keys("Right")
             self.assertFalse(tone()["enabled"])
             start = tone()["y"]
+            # The compositor can acknowledge a key before Qt scrolls the form.
             for prefix in ("", "KP_"):
                 d.keys(prefix + "Page_Down")
-                self.assertLess(tone()["y"], start)
+                d.wait(lambda: tone()["y"] < start)
                 d.keys(prefix + "Page_Up")
-                self.assertAlmostEqual(tone()["y"], start)
+                d.wait(lambda: round(tone()["y"] - start, 7) == 0)
             d.keys("space", ctrl=True)
             d.until(lambda s: not s["busy"])
             d.keys("Tab", "Tab", "Tab", "Tab", "Tab", "Return")
             d.wait(lambda: "¿Oíste el tono?" in " ".join(d.probe("labels")))
             end = tone()["y"]
             d.keys("Page_Up")
-            self.assertGreater(tone()["y"], end)
+            d.wait(lambda: tone()["y"] > end)
             d.keys("Page_Down")
-            self.assertAlmostEqual(tone()["y"], end)
+            d.wait(lambda: round(tone()["y"] - end, 7) == 0)
             self.assertTrue(tone()["focused"])
             self.assertEqual(d.calls().count({"args": ["test-audio", "speakers"]}), 1)
 
