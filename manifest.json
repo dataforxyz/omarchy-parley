@@ -5,8 +5,23 @@
   "version": "0.1.0",
   "author": "dataforxyz",
   "license": "MIT",
+  "homepage": "https://github.com/dataforxyz/omarchy-parley",
   "description": "Read live captions and translations for calls and videos. Use a local model, OpenAI or Google.",
-  "kinds": ["service", "panel", "bar-widget"],
+  "aliases": [
+    "live captions",
+    "transcription",
+    "translation",
+    "subtitles",
+    "speech to text",
+    "stt",
+    "meeting captions",
+    "audio transcription"
+  ],
+  "kinds": [
+    "service",
+    "panel",
+    "bar-widget"
+  ],
   "keepLoaded": true,
   "entryPoints": {
     "service": "Service.qml",
