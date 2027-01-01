@@ -32,9 +32,11 @@ In **Setup**, choose **Check key** beside your saved API key. For a new key, pas
 
 Neither test sends audio or call transcripts. They cannot confirm your remaining credit or guarantee a future call will work. Changing the engine, mode or languages clears the result.
 
-Settings previews **Ready**, **Listening** and **Recording** in your theme’s colors. The bar shows headphones while Parley listens and a dot while it saves audio. Pause and connection warnings appear beside the dot. Turn off **Use status colors** to match the other bar icons.
+Turn on **Show bar icon** to keep Parley on the bar. Under it, enable **Only while active** to show the icon during caption sessions and audio tests. It stays visible through silence and reconnects so you can still right-click to stop. Turning off **Show bar icon** hides it completely and remembers both options underneath.
 
-Hiding the icon keeps Parley enabled and preserves its place. Turn it back on in Settings or run `omarchy bar set dataforxyz.parley showIcon true --json`.
+With the icon hidden, run `omarchy-shell shell summon dataforxyz.parley '{}'` to open Parley without starting a call. Press **Ctrl+,** to change the icon settings.
+
+The bar shows headphones while Parley listens and a dot while it saves audio. Pause and connection warnings appear beside the dot. Turn off **Use status colors** to match the other bar icons.
 
 Choose **Test audio** before a call, even without an API key or a model. The tests use the default sound devices. Nothing is uploaded or saved.
 

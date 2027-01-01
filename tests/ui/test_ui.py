@@ -87,6 +87,57 @@ class Window(unittest.TestCase):
             d.wait(shown)
             self.assertEqual(1, d.calls().count({"args": ["engine"]}))
 
+    def test_bar_only_while_active(self):
+        with display("host-idle", "1140x760") as d:
+            def visible():
+                slots = json.loads(d.ipc("shell", "debugBarGeometry"))
+                return next(slot["visible"] for slot in slots if slot["id"] == PLUGIN)
+
+            d.pointer(1118, 14, "press button2", "release button2")
+            d.wait(lambda: "Parley Settings opened" in d.log.read_text())
+            d.keys("Tab", "Tab", "Tab", "Tab", "space")
+            d.wait(lambda: not visible())
+            config = d.work / "home/.config/omarchy/shell.json"
+            d.wait(lambda: json.loads(config.read_text())["bar"]["layout"]["right"][0].get("onlyWhileActive"))
+            d.keys("w", ctrl=True)
+            d.wait(lambda: '"Parley"' not in d.run("swaymsg", "-rt", "get_tree"))
+            self.assertEqual(d.ipc("shell", "summon", PLUGIN, "{}"), "ok")
+            d.wait(lambda: '"Parley"' in d.run("swaymsg", "-rt", "get_tree"))
+            self.assertFalse(visible())
+            self.assertNotIn({"args": ["engine"]}, d.calls())
+            d.keys("space", ctrl=True)
+            d.wait(lambda: {"ready": True} in d.calls() and visible())
+            d.pointer(1118, 14, "press button3", "release button3")
+            d.wait(lambda: {"command": {"cmd": "stop"}} in d.calls() and not visible())
+
+    def test_settings_active_icon_keeps_its_preference(self):
+        with display("empty", "2304x1536", scale=2, font_size=16, theme="gruvbox") as d:
+            d.probe("settings")
+            # The extra line in Japanese used to make the scrollbar resize the form in a loop.
+            language = d.work / "home/.config/omarchy/language"
+            language.write_text("ja")
+            d.click("使用中のみ表示")
+            d.until(lambda s: not s["icon"])
+            language.write_text("en")
+            d.click("Copy command to open Parley")
+            self.assertEqual(d.clipboard(), f"omarchy-shell shell summon {PLUGIN} '{{}}'")
+            hold = d.work / "hold"
+            for enabled in (False, True):
+                d.click("Show bar icon")
+                expected = [True] if enabled else []
+                d.wait(lambda: [b["checked"] for b in d.tools() if b["name"] == "Only while active"] == expected)
+                self.assertFalse(d.state()["icon"])
+                d.click("Test audio")
+                hold.touch()
+                d.click("Test mic")
+                self.assertEqual(d.until(lambda s: s["testing"])["icon"], enabled)
+                hold.unlink()
+                self.assertFalse(d.until(lambda s: not s["testing"])["icon"])
+                d.keys("Escape")
+                d.probe("settings")
+            d.click("Only while active")
+            d.until(lambda s: s["icon"])
+
     def test_settings_theme_and_caption_preferences(self):
         with display("empty", "420x260") as d:
             self.assertEqual("#7aa2f7", d.state()["color"])
@@ -144,6 +195,10 @@ class Window(unittest.TestCase):
 
     def test_settings_bar_keeps_recording_and_call_state(self):
         with display("empty") as d:
+            d.probe("settings")
+            d.click("Only while active")
+            d.keys("Escape")
+            self.assertFalse(d.state()["icon"])
             d.probe("again")
             d.until(lambda s: s["phase"] == "listening")
             dot = d.event("recording", on=True)["glyph"]
@@ -151,6 +206,7 @@ class Window(unittest.TestCase):
             states.append(d.event("error", code="network", fatal=True))
             self.assertEqual(3, len({s["glyph"] for s in states}))
             for s in states:
+                self.assertTrue(s["icon"])
                 self.assertIn("Saving audio", s["barTip"])
                 self.assertIn(dot, s["glyph"])
                 self.assertNotEqual(dot, s["glyph"])

@@ -68,7 +68,7 @@ The control socket accepts the same commands plus `{"cmd":"status"}`. Each conne
 
 ## Settings
 
-The bar widget's `showIcon` and `statusColors` are booleans that default to true. They live on Parley's bar entry in Omarchy's `shell.json`. The widget supplies the current options. Only an explicit toggle writes the merged entry through the scoped shell API. Hiding collapses the widget without disabling its service or moving the entry.
+Parley’s bar entry in Omarchy’s `shell.json` stores three booleans. `showIcon` and `statusColors` default to true. `onlyWhileActive` defaults to false. With both visibility switches on, the icon appears from caption startup through shutdown, including pauses and reconnects, and while a local audio test runs. Turning off `showIcon` always hides the icon and keeps the other choices. Only an explicit toggle writes the merged entry through the scoped shell API. Hiding collapses the widget without disabling its service or moving the entry.
 
 The remaining preferences live in Parley's settings file.
 

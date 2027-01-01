@@ -6,7 +6,7 @@ import "ui/Data.js" as Data
 BarWidget {
   id: root
   moduleName: "dataforxyz.parley"
-  visible: setting("showIcon", true) !== false
+  visible: setting("showIcon", true) !== false && (setting("onlyWhileActive", false) !== true || inUse)
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -22,9 +22,10 @@ BarWidget {
   Component.onDestruction: register(null)
   readonly property bool saving: !!service && service.savingAudio
   readonly property bool testing: !!service && service.audioCheck.running
+  readonly property bool inUse: testing || (!!service && service.busy)
   readonly property bool mic: !!service && (testing ? service.audioCheck.kind === "mic" && !service.audioCheck.playing :
       service.active && service.confirmed && service.current.mic)
-  readonly property string phase: service ? service.phase : "idle"
+  readonly property string phase: !service ? "idle" : service.starting ? "starting" : service.phase
   readonly property string status: testing ? "idle" : saving ? "recording" : phase
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -52,7 +53,7 @@ BarWidget {
       if (root.mic) icons.push("󰍬")
       return icons.join(root.vertical ? "\n" : "  ")
     }
-    tooltipText: Data.neutral(strings.t(root.testing || (root.service && root.service.busy) ? "bar.stop" : "bar.start")
+    tooltipText: Data.neutral(strings.t(root.inUse ? "bar.stop" : "bar.start")
         .arg(strings.t(root.testing ? "testAudio" : "state." + root.phase)) +
         (root.mic ? "\n" + strings.t("bar.mic") : "") + (root.saving ? "\n" + strings.t("recording") : "") +
         "\n" + strings.t("bar.settings"))

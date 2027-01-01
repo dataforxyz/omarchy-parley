@@ -21,8 +21,11 @@ ShellRoot {
       }
     }
   }
+  // A parentless Qt Quick item cannot become visible again after hiding.
+  Item { id: barHost }
   Parley.BarWidget {
     id: indicator
+    parent: barHost
     settings: backend.shell.entry
     bar: QtObject {
       readonly property bool vertical: false
@@ -123,7 +126,7 @@ ShellRoot {
         history: backend.sessions.length, panes: state, safe: Data.neutral("<img a='a'>"),
         installed: backend.engine && backend.engine.available === null, progress: backend.localModels.downloaded,
         pending: backend.live.source.pending.size, barTip: indicator.children[0].tooltipText,
-        icon: indicator.setting("showIcon", true), color: String(indicator.children[0].foreground), glyph: indicator.children[0].text,
+        icon: indicator.visible, color: String(indicator.children[0].foreground), glyph: indicator.children[0].text,
         testing: backend.audioCheck.running, level: backend.audioCheck.level,
         recording: backend.savingAudio, identifying: backend.speakers.running, fraction: backend.speakers.fraction,
         downloading: backend.speakerModels.running, identified: backend.archive.identified,

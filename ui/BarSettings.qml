@@ -8,6 +8,7 @@ Item {
   property var widgets: []
   readonly property var entry: widgets.length && widgets[0] ? widgets[0].settings : null
   readonly property bool shown: !!entry && entry.showIcon !== false
+  readonly property bool onlyWhileActive: !!entry && entry.onlyWhileActive === true
   readonly property bool colored: !entry || entry.statusColors !== false
   property bool failed: false
   onEntryChanged: failed = false

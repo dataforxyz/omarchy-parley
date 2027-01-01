@@ -22,7 +22,10 @@ TabbedPopup {
   }
 
   component Option: Ui.Toggle {
+    property bool nested: false
     readonly property string hint: label
+    visible: !nested || prefs.bar.shown
+    Layout.leftMargin: nested ? Style.space(16) : 0
     Layout.fillWidth: true
     implicitHeight: Style.space(prefs.shortForm ? 29 : 38)
     opacity: enabled ? 1 : 0.55
@@ -42,7 +45,9 @@ TabbedPopup {
     Layout.minimumHeight: 0
     Layout.preferredHeight: contentHeight
     contentHeight: prefs.secondTab ? tests.implicitHeight : general.implicitHeight
-    readonly property real pageWidth: width - (contentHeight > height ? Style.space(12) : 0)
+    // Reserve the scrollbar space even when the last line just fits. Changing
+    // the width based on wrapped text can make the layout resize forever.
+    readonly property real pageWidth: width - Style.space(12)
     ColumnLayout {
       id: general
       width: form.pageWidth
@@ -56,7 +61,20 @@ TabbedPopup {
         onClicked: prefs.bar.change({showIcon: !checked})
       }
       Option {
-        visible: prefs.bar.shown
+        nested: true
+        label: prefs.tr.t("bar.onlyActive")
+        Accessible.description: prefs.tr.t("bar.activeHint")
+        checked: prefs.bar.onlyWhileActive
+        onClicked: prefs.bar.change({onlyWhileActive: !checked})
+      }
+      Paragraph {
+        visible: prefs.bar.shown && prefs.bar.onlyWhileActive
+        Layout.leftMargin: Style.space(16)
+        text: prefs.tr.t("bar.activeHint")
+        font.pixelSize: Style.font.bodySmall
+      }
+      Option {
+        nested: true
         label: prefs.tr.t("bar.colors")
         checked: prefs.bar.colored
         onClicked: prefs.bar.change({statusColors: !checked})
@@ -66,7 +84,7 @@ TabbedPopup {
         Layout.fillWidth: true
         Layout.leftMargin: Style.space(8)
         Repeater {
-          model: ["idle", "listening", "recording"]
+          model: prefs.bar.onlyWhileActive ? ["listening", "recording"] : ["idle", "listening", "recording"]
           GridLayout {
             id: preview
             required property string modelData
@@ -89,17 +107,19 @@ TabbedPopup {
         }
       }
       Paragraph {
-        visible: !prefs.bar.shown || prefs.bar.failed
+        visible: prefs.bar.failed || (!prefs.bar.shown && !prefs.bar.onlyWhileActive)
         text: prefs.tr.t(prefs.bar.failed ? "error.save" : prefs.bar.entry ? "bar.restore" : "bar.add")
       }
       Tool {
-        visible: !prefs.bar.shown && !!prefs.bar.entry
+        visible: !!prefs.bar.entry && (!prefs.bar.shown || prefs.bar.onlyWhileActive)
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         iconText: prefs.service.notice === "copied" ? "󰄬" : "󰆏"
-        readonly property string command: "omarchy bar set dataforxyz.parley showIcon true --json"
-        label: prefs.narrow ? prefs.tr.t("bar.copy") : command
-        hint: prefs.tr.t(prefs.service.notice === "copied" ? "copied" : "bar.copy")
+        readonly property string action: prefs.tr.t(prefs.bar.onlyWhileActive ? "bar.open" : "bar.copy")
+        readonly property string command: prefs.bar.onlyWhileActive ? "omarchy-shell shell summon dataforxyz.parley '{}'" :
+            "omarchy bar set dataforxyz.parley showIcon true --json"
+        label: prefs.narrow || prefs.bar.onlyWhileActive ? action : command
+        hint: prefs.service.notice === "copied" ? prefs.tr.t("copied") : action
         fontSize: Style.font.bodySmall
         bordered: true
         onClicked: prefs.service.copy(command)
